@@ -63,18 +63,6 @@
  *   authoritative own cube (which also releases a held level travel) and re-enters the world
  *   instantly (AC-22, AC-19 d).
  *
- * **Rewarded ads (T10).** The session owns the claim lifecycle and the interruption gate;
- * the panel owns the UI and creates the opaque claim id. `claimAdReward(claimId)` persists
- * the id through the T8 account-scoped pending store **before** the `claimAdReward` frame,
- * and a welcome/reconnect/reload/`online` replay reuses that same id until a matching
- * `adRewardClaimed`, a definitive rejection (`ad_cooldown`, `bad_message`,
- * `not_authenticated`) or the 23 h expiry clears it. Retryable outcomes (`ad_unavailable`,
- * `rate_limited`, transient `not_joined`, network) keep the entry with the bounded
- * `1,2,4,8,16,30 s` backoff. `setAdInterruption(true)` freezes `canRun` (simulation,
- * gameplay input, clock accrual and gameplay sends) while leaving the claim frame allowed;
- * audio is absent, so the mute step is a no-op. The snapshot publishes `joinedAccountId`,
- * `adReward` (monotonic by `lastClaimedAt`), `adClaim` and `adInterrupted`.
- *
  * Without a transport the session keeps its offline behaviour unchanged: no transport is
  * connected, no message is reduced, and `canRun()` is always true. The T14-facing
  * multiplayer surface ({@link OnlineGameSession}) still exists and reports the inert
@@ -119,18 +107,6 @@
 
 import type { PerspectiveCamera, Scene } from 'three';
 
-import {
-  adClaimRetryDelayMs,
-  classifyAdClaimFailure,
-  createPendingClaimStore,
-  initialAdClaimState,
-  isValidClaimId,
-  type AdClaimState,
-  type AdClaimStatus,
-  type AdClaimStorage,
-  type AdPendingClaim,
-  type AdPendingClaimStore,
-} from '../ads/pending-claim';
 import { classifyPointer, type PointerGesture } from '../input/gestures';
 import { mapKey } from '../input/keyboard';
 import {
@@ -138,19 +114,8 @@ import {
   createActivityLifetime,
   type ActivityFeedSlice,
 } from '../multiplayer/activity-lifetime';
-import {
-  ACTIVITY_EVENT_TTL_MS,
-  copyAdRewardState,
-  memberAppearanceOf,
-} from '../multiplayer/protocol';
-import type {
-  AdRewardState,
-  ClientMessage,
-  CubeState,
-  ErrorCode,
-  Identity,
-  ServerMessage,
-} from '../multiplayer/protocol';
+import { ACTIVITY_EVENT_TTL_MS, memberAppearanceOf } from '../multiplayer/protocol';
+import type { ClientMessage, CubeState, ServerMessage } from '../multiplayer/protocol';
 import {
   applyWorldSwap,
   createWorldState,
@@ -208,15 +173,6 @@ export interface VisibilitySource {
 export interface PageLifecycleSource {
   /** Subscribes to `pagehide`; the callback receives `event.persisted === true`. */
   subscribe(cb: (persisted: boolean) => void): () => void;
-}
-
-/**
- * Connectivity-recovery reader: `online` fires when the browser regained a network
- * connection. It is the pending-claim replay trigger on top of the reconnect `welcome`
- * (AC-33); the default subscribes to the window event, tests inject a fake source.
- */
-export interface OnlineSource {
-  subscribe(cb: () => void): () => void;
 }
 
 /** Surface-size reader: fires whenever the element's box changes. */
@@ -383,21 +339,6 @@ export interface MultiplayerSnapshot {
    * status change or `welcome`. Guest opens are synchronous and never set it.
    */
   pendingLootboxOpen?: boolean;
-  /**
-   * The signed-in account id adopted from the `welcome`/`worldEntered` identity (AC-15);
-   * `null` for a guest. Pending ad claims are scoped to this id (AC-32).
-   */
-  joinedAccountId?: string | null;
-  /**
-   * The server-authoritative rewarded-ad state (AC-15/AC-19), merged monotonically by
-   * `lastClaimedAt` (`null` oldest); `null` when the deployment has ads disabled or the
-   * session is a guest.
-   */
-  adReward?: AdRewardState | null;
-  /** The ad claim lifecycle the panel renders (T8 shape; AC-32/AC-33). */
-  adClaim?: AdClaimState;
-  /** True while a rewarded ad owns the screen: gameplay frozen, claim send still allowed. */
-  adInterrupted?: boolean;
 }
 
 /**
@@ -438,24 +379,6 @@ export interface OnlineGameSession extends GameSession {
    * (owned by other tasks); {@link createGameSession} always implements it.
    */
   dismissLootboxReveal?(): void;
-  /**
-   * Freezes the simulation/input/clock/gameplay sends while a rewarded ad is on screen and
-   * publishes `adInterrupted` (AC-12). Idempotent; the claim send stays allowed, and audio
-   * is absent so the mute step is a no-op.
-   *
-   * Optional in the shared UI contract for source compatibility with existing session
-   * fakes; {@link createGameSession} always implements it.
-   */
-  setAdInterruption?(active: boolean): void;
-  /**
-   * Persists one panel-created opaque claim id through the account-scoped pending store
-   * **before** sending `claimAdReward { claimId }` (AC-32). Returns `false` for a guest, an
-   * invalid id, or while an earlier unacknowledged claim is still pending.
-   *
-   * Optional in the shared UI contract for source compatibility with existing session
-   * fakes; {@link createGameSession} always implements it.
-   */
-  claimAdReward?(claimId: string): boolean;
 }
 
 /** Construction options; the environment, the engine and the transport are all injectable. */
@@ -479,35 +402,6 @@ export interface GameSessionOptions {
    * `import('../browser-env').then(({ browserEnvironment }) => browserEnvironment(canvas))`.
    */
   loadEnvironment?: (canvas: CanvasLike) => Promise<SessionEnvironment>;
-  /**
-   * The pending-claim persistence seam (AC-32). Omit to use `window.localStorage` (guarded);
-   * pass `null` to force the in-memory fallback with its warning. Tests inject a map double.
-   */
-  storage?: AdClaimStorage | null;
-  /** Clock seam for the pending-claim timestamps; defaults to `Date.now`. */
-  now?: () => number;
-  /**
-   * Connectivity-recovery seam (AC-33). Omit to subscribe to the window `online` event when
-   * it exists; tests inject a fake source.
-   */
-  onlineSource?: OnlineSource;
-}
-
-/**
- * The window-backed `online` source (the only host global the ad replay path touches);
- * `null` in a host without a window, where the reconnect `welcome` remains the trigger.
- */
-function defaultOnlineSource(): OnlineSource | null {
-  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
-    return null;
-  }
-  const target = window;
-  return {
-    subscribe(cb: () => void): () => void {
-      target.addEventListener('online', cb);
-      return () => target.removeEventListener('online', cb);
-    },
-  };
 }
 
 /**
@@ -664,20 +558,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
   let pendingLootboxOpen = false;
   /** The client-owned reveal sequence for account grants (the server never sends one). */
   let lootboxSequence = 0;
-  /** The signed-in account adopted from the welcome/worldEntered identity (AC-15). */
-  let joinedAccountId: string | null = null;
-  /** The account's pending-claim store; recreated only when the account changes (AC-32). */
-  let adStore: AdPendingClaimStore | null = null;
-  /** The one unacknowledged claim of this attempt (same id across every retry). */
-  let pendingAdClaim: AdPendingClaim | null = null;
-  /** The retry timer for the pending claim (one at a time). */
-  let adRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The latest server-authoritative ad state, merged monotonically by `lastClaimedAt`. */
-  let adReward: AdRewardState | null = null;
-  /** The claim lifecycle the panel renders (T8 shape). */
-  let adClaim: AdClaimState = initialAdClaimState();
-  /** True while a rewarded ad owns the screen (AC-12). */
-  let adInterrupted = false;
   /** The multiplayer object the listeners were last told about. */
   let publishedMultiplayer: MultiplayerSnapshot;
 
@@ -720,22 +600,8 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
       cached.world !== world ||
       cached.spectate !== currentSpectate ||
       cached.mode !== joinedMode ||
-      cached.pendingLootboxOpen !== pendingLootboxOpen ||
-      cached.joinedAccountId !== joinedAccountId ||
-      cached.adReward !== adReward ||
-      cached.adClaim !== adClaim ||
-      cached.adInterrupted !== adInterrupted
-        ? {
-            status,
-            world,
-            spectate: currentSpectate,
-            mode: joinedMode,
-            pendingLootboxOpen,
-            joinedAccountId,
-            adReward,
-            adClaim,
-            adInterrupted,
-          }
+      cached.pendingLootboxOpen !== pendingLootboxOpen
+        ? { status, world, spectate: currentSpectate, mode: joinedMode, pendingLootboxOpen }
         : cached;
     multiplayerCache = next;
     return next;
@@ -758,11 +624,10 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
   /**
    * Whether gameplay may run right now. Offline is always runnable; online needs an open
    * socket *and* a `welcome` — the intro holds at progress 0 until then (AC-23) and a
-   * disconnect freezes every clock, so a running travel holds (AC-22). A rewarded ad also
-   * freezes play (AC-12), but the claim send bypasses this gate.
+   * disconnect freezes every clock, so a running travel holds (AC-22).
    */
   function canRun(): boolean {
-    return !adInterrupted && (!online || (status === 'connected' && welcomed));
+    return !online || (status === 'connected' && welcomed);
   }
 
   /** Wall-clock read from the active (or provided) environment. */
@@ -888,291 +753,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
   /** The latest frame stats; `null` before the first frame and after dispose (AC-21). */
   function getPerfStats(): PerfStats | null {
     return latestPerf;
-  }
-
-  /**
-   * True when a claim frame can actually leave the socket: online, open, and welcomed. This
-   * deliberately ignores `adInterrupted` — the claim send is the one message a rewarded ad
-   * must allow (AC-12).
-   */
-  function adSendAllowed(): boolean {
-    return online && transport !== undefined && status === 'connected' && welcomed;
-  }
-
-  function clearAdRetryTimer(): void {
-    if (adRetryTimer !== null) {
-      clearTimeout(adRetryTimer);
-      adRetryTimer = null;
-    }
-  }
-
-  /** Arms the single pending-claim timer; it only ever retries the persisted claim id. */
-  function armAdRetry(delayMs: number): void {
-    clearAdRetryTimer();
-    adRetryTimer = setTimeout(() => {
-      adRetryTimer = null;
-      onAdRetryTick();
-    }, delayMs);
-  }
-
-  /** Replaces the claim lifecycle snapshot, carrying the store's memory-fallback warning. */
-  function setAdClaimState(status: AdClaimStatus, pending: AdPendingClaim | null): void {
-    adClaim = { status, pending, storageWarning: adStore?.storageWarning ?? false };
-  }
-
-  /** Creates the account-scoped store once per account; a different account starts fresh. */
-  function ensureAdStore(accountId: string): AdPendingClaimStore {
-    if (adStore === null || adStore.accountId !== accountId) {
-      adStore = createPendingClaimStore(accountId, {
-        ...(options.storage === undefined ? {} : { storage: options.storage }),
-        ...(options.now === undefined ? {} : { now: options.now }),
-      });
-      pendingAdClaim = null;
-      clearAdRetryTimer();
-    }
-    return adStore;
-  }
-
-  /** `lastClaimedAt` as epoch ms; `null` (never claimed) sorts oldest. */
-  function lastClaimedAtMs(state: AdRewardState): number | null {
-    if (state.lastClaimedAt === null) {
-      return null;
-    }
-    const parsed = Date.parse(state.lastClaimedAt);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-
-  /**
-   * Monotonic ad-state merge (AC-19): the greater `lastClaimedAt` wins (`null` is oldest), so
-   * a stale frame can never move the countdown backward. Equal timestamps (the same claim)
-   * adopt the not-older `serverTime`, keeping a reconnect's countdown anchor fresh; an older
-   * `serverTime` for the same claim is ignored.
-   */
-  function mergeAdReward(incoming: AdRewardState | undefined): boolean {
-    if (incoming === undefined) {
-      return false;
-    }
-    const next = copyAdRewardState(incoming);
-    if (adReward === null) {
-      adReward = next;
-      return true;
-    }
-    const currentAt = lastClaimedAtMs(adReward);
-    const nextAt = lastClaimedAtMs(next);
-    const currentServer = Date.parse(adReward.serverTime);
-    const nextServer = Date.parse(next.serverTime);
-    if (currentAt === null) {
-      // A claimed state always beats "never claimed"; two unclaimed states go by freshest server time.
-      if (nextAt !== null || !(nextServer < currentServer)) {
-        adReward = next;
-        return true;
-      }
-      return false;
-    }
-    if (nextAt === null) {
-      return false;
-    }
-    if (nextAt > currentAt || (nextAt === currentAt && !(nextServer < currentServer))) {
-      adReward = next;
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Adopts the placement identity and its `adReward` (AC-15). A different account (or a
-   * guest) starts from a clean ad state; the same account keeps its in-flight claim across a
-   * reconnect. The store is created lazily for the account-scoped key (AC-32).
-   */
-  function adoptAdIdentity(identity: Identity, incoming: AdRewardState | undefined): void {
-    const accountId = identity.kind === 'account' ? identity.accountId : null;
-    if (accountId !== joinedAccountId) {
-      joinedAccountId = accountId;
-      adStore = null;
-      pendingAdClaim = null;
-      clearAdRetryTimer();
-      adClaim = initialAdClaimState();
-      adReward = null;
-    }
-    if (accountId === null) {
-      adReward = null;
-      return;
-    }
-    ensureAdStore(accountId);
-    mergeAdReward(incoming);
-  }
-
-  /** Clears the expiry/definitive case and publishes the panel's `Reward not confirmed` state. */
-  function expireAdClaim(): void {
-    adStore?.clear();
-    pendingAdClaim = null;
-    clearAdRetryTimer();
-    setAdClaimState('expired', null);
-    publishMultiplayer();
-  }
-
-  /**
-   * Sends one `claimAdReward` frame for the persisted claim and arms the next bounded retry
-   * (the ack wait is itself a retry trigger, so a lost response recovers). The persistence
-   * write has already happened in `claimAdReward`/`scheduleRetry` before this call.
-   */
-  function sendAdFrame(claim: AdPendingClaim, nextDelayMs: number): boolean {
-    if (!adSendAllowed() || transport === undefined) {
-      setAdClaimState('retry', claim);
-      publishMultiplayer();
-      return false;
-    }
-    try {
-      transport.send({ type: 'claimAdReward', claimId: claim.claimId });
-    } catch {
-      // Network failure: keep the entry and retry the same id after the bounded delay.
-      setAdClaimState('retry', claim);
-      armAdRetry(nextDelayMs);
-      publishMultiplayer();
-      return false;
-    }
-    setAdClaimState('pending', claim);
-    armAdRetry(nextDelayMs);
-    publishMultiplayer();
-    return true;
-  }
-
-  /** One backoff firing: expire, wait for connectivity, or persist the next attempt and resend. */
-  function onAdRetryTick(): void {
-    const claim = pendingAdClaim;
-    if (claim === null || adStore === null) {
-      return;
-    }
-    if (adStore.read().kind === 'expired') {
-      expireAdClaim();
-      return;
-    }
-    if (!adSendAllowed()) {
-      // Reconnect/`online` owns the replay; nothing to send until the account is welcomed.
-      setAdClaimState('retry', claim);
-      publishMultiplayer();
-      return;
-    }
-    const next = adStore.scheduleRetry(claim);
-    pendingAdClaim = next;
-    sendAdFrame(next, adClaimRetryDelayMs(next.attempts));
-  }
-
-  /**
-   * Replays the durable pending claim (AC-32/AC-33): read after the welcome's `adReward`
-   * reconciliation, expire only at 23 h, then send the same id. Triggered by the account
-   * welcome, the `online` event and an explicit retry tick; a lost response is recovered by
-   * the server's latest-claim replay.
-   */
-  function replayPendingAdClaim(): void {
-    if (joinedAccountId === null || adStore === null) {
-      return;
-    }
-    if (pendingAdClaim === null) {
-      const read = adStore.read();
-      if (read.kind === 'expired') {
-        expireAdClaim();
-        return;
-      }
-      if (read.kind === 'none') {
-        return;
-      }
-      pendingAdClaim = read.claim;
-    } else if (adStore.read().kind === 'expired') {
-      expireAdClaim();
-      return;
-    }
-    const claim = pendingAdClaim;
-    setAdClaimState('pending', claim);
-    publishMultiplayer();
-    sendAdFrame(claim, adClaimRetryDelayMs(claim.attempts));
-  }
-
-  /** The window `online` event: immediate same-id replay even before the socket reconnects. */
-  function handleOnline(): void {
-    replayPendingAdClaim();
-  }
-
-  /** Freezes/resumes play around a rewarded ad (AC-12); idempotent, audio is absent. */
-  function setAdInterruption(active: boolean): void {
-    if (adInterrupted === active) {
-      return;
-    }
-    adInterrupted = active;
-    publishMultiplayer();
-  }
-
-  /**
-   * Persists then sends one panel-created claim id (AC-32). Guest, invalid id and a still
-   * unacknowledged earlier claim are `false`: an older watched-ad obligation is never
-   * silently overwritten. The store's `create` writes synchronously before any frame.
-   */
-  function claimAdReward(claimId: string): boolean {
-    if (!online || transport === undefined || joinedAccountId === null) {
-      return false;
-    }
-    if (!isValidClaimId(claimId)) {
-      return false;
-    }
-    const store = ensureAdStore(joinedAccountId);
-    if (pendingAdClaim !== null) {
-      return false;
-    }
-    const read = store.read();
-    if (read.kind === 'expired') {
-      expireAdClaim();
-      return false;
-    }
-    if (read.kind === 'pending') {
-      // A durable claim already exists for this account (a different tab/reload wrote it):
-      // replay that id instead of replacing it with a fresh one.
-      pendingAdClaim = read.claim;
-      setAdClaimState('pending', read.claim);
-      publishMultiplayer();
-      sendAdFrame(read.claim, adClaimRetryDelayMs(read.claim.attempts));
-      return false;
-    }
-    const claim = store.create(claimId);
-    pendingAdClaim = claim;
-    setAdClaimState('pending', claim);
-    publishMultiplayer();
-    sendAdFrame(claim, adClaimRetryDelayMs(claim.attempts));
-    return true;
-  }
-
-  /** `adRewardClaimed` (direct or other-tab fan-out): merge, clear only a matching claim. */
-  function handleAdRewardClaimed(
-    message: Extract<ServerMessage, { type: 'adRewardClaimed' }>,
-  ): void {
-    mergeAdReward(message.adReward);
-    const matches = pendingAdClaim !== null && pendingAdClaim.claimId === message.claimId;
-    if (matches) {
-      adStore?.clear();
-      pendingAdClaim = null;
-      clearAdRetryTimer();
-      setAdClaimState('success', null);
-    }
-    // A non-matching claim id is another tab's success: the state updates silently and this
-    // tab keeps its own pending claim (its own ack/error resolves it).
-    publishMultiplayer();
-  }
-
-  /** Classifies one claim error frame: definitive clears, retryable keeps and backs off. */
-  function handleAdClaimError(code: ErrorCode): void {
-    if (pendingAdClaim === null || adStore === null) {
-      return;
-    }
-    if (classifyAdClaimFailure(code) === 'definitive') {
-      adStore.clear();
-      pendingAdClaim = null;
-      clearAdRetryTimer();
-      setAdClaimState(code === 'ad_cooldown' ? 'cooldown' : 'expired', null);
-      publishMultiplayer();
-      return;
-    }
-    setAdClaimState('retry', pendingAdClaim);
-    armAdRetry(adClaimRetryDelayMs(pendingAdClaim.attempts));
-    publishMultiplayer();
   }
 
   function clearRotateTimer(): void {
@@ -1376,9 +956,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     message: Extract<ServerMessage, { type: 'welcome' }>,
     previousSelfId: string,
   ): void {
-    // AC-15: the identity and `adReward` are reconciled first; the pending claim (if any) is
-    // replayed only after `welcomed` opens the send gate below (AC-32).
-    adoptAdIdentity(message.identity, message.adReward);
     if (ownsEngine && !adoptedInitialCube) {
       const before = engine.getSnapshot();
       if (before.levelIndex === 0) {
@@ -1436,9 +1013,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     engine.clearLootboxGrant?.();
     flushPendingRotate();
     pendingAutoReturn = false;
-    // AC-32: after the server `adReward` is reconciled and the welcome opened the send gate,
-    // replay the durable pending claim with its existing id (reconnect/reload path).
-    replayPendingAdClaim();
     activeScene?.enterWorld({
       maxUsers: world.maxUsers,
       ownPosition: world.self.position,
@@ -1456,9 +1030,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
   function handleWorldEntered(
     message: Extract<ServerMessage, { type: 'worldEntered' }>,
   ): void {
-    // AC-15: a cross-server move carries the same account `adReward`; adopt it (the pending
-    // claim, if any, stays with the account and replays on the next welcome/online event).
-    adoptAdIdentity(message.identity, message.adReward);
     const snapshot = engine.getSnapshot();
     const waiting =
       (snapshot.phase === 'travel' && (snapshot.travelKind ?? null) === 'nextLevel') ||
@@ -1697,9 +1268,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
       case 'lootboxOpened':
         handleLootboxOpened(message);
         break;
-      case 'adRewardClaimed':
-        handleAdRewardClaimed(message);
-        break;
       case 'activityEvent':
         // The world reducer owns the feed; there is no engine/scene action, and the
         // `publishMultiplayer()` below notifies the store when the feed changed.
@@ -1711,9 +1279,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
       case 'error':
         // A rejected account open ends its in-flight state; the panel re-enables the button.
         pendingLootboxOpen = false;
-        // A claim error is classified while a claim is pending (definitive clears, retryable
-        // keeps the durable entry and backs off).
-        handleAdClaimError(message.code);
         break;
       default:
         // `hello` (transport handshake) carries no world/engine action here.
@@ -1749,12 +1314,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     }
     // A transport status change abandons any in-flight account open (AC-29).
     pendingLootboxOpen = false;
-    if (next !== 'connected' && pendingAdClaim !== null) {
-      // AC-32: a drop itself never clears the pending claim; it waits for the reconnect
-      // welcome or the `online` event. The ack timer is pointless while unwelcomed.
-      clearAdRetryTimer();
-      setAdClaimState('retry', pendingAdClaim);
-    }
     publishMultiplayer();
   }
 
@@ -1878,10 +1437,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     // A reconnect cycle never keeps a remote ship from the previous world (AC-15).
     pendingSpectatedMount = null;
     activeScene?.setSpectatedMember(null);
-    if (pendingAdClaim !== null) {
-      // AC-32: the pending claim survives the retry; the next account welcome replays it.
-      setAdClaimState('retry', pendingAdClaim);
-    }
     publishMultiplayer();
     if (!active) {
       // Detached (pre-attach login): the attach-time `connect()` opens the socket with the
@@ -2322,12 +1877,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     // synchronously, so this only covers time passing without a reduction (AC-18). It is
     // only meaningful online, where the world can carry activity feeds at all.
     if (online) {
-      // AC-33: the browser `online` recovery is a pending-claim replay trigger, alongside
-      // the reconnect welcome; window-less hosts simply keep the welcome trigger.
-      const onlineSource = options.onlineSource ?? defaultOnlineSource();
-      if (onlineSource !== null) {
-        unsubscribers.push(onlineSource.subscribe(handleOnline));
-      }
       activityExpiryTimer = setInterval(pruneExpiredActivity, ACTIVITY_EXPIRY_TICK_MS);
     }
 
@@ -2384,9 +1933,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
       pendingOrientation = null;
       lastSendMs = 0;
       latestPerf = null;
-      // The pending entry itself stays durable (AC-32); only its in-session timer stops.
-      clearAdRetryTimer();
-      adInterrupted = false;
       spectate.reset();
       engine.setSpectating?.(false);
       activityLifetime.clear();
@@ -2408,8 +1954,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
         // A fresh attach cycle must not run on a previous connection's welcome.
         welcomed = false;
         pendingLootboxOpen = false;
-        // A remount ends any prior ad screen freeze; the pending claim itself survives.
-        adInterrupted = false;
         clearRotateTimer();
         lastBroadcastOrientation = null;
         pendingOrientation = null;
@@ -2456,8 +2000,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
       // first attach), so settle it before the early return: no timer may outlive dispose.
       clearPendingRtt();
       latestPerf = null;
-      // The pending claim stays durable in storage (AC-32); only this tab's timer stops.
-      clearAdRetryTimer();
       if (!active) {
         return;
       }
@@ -2510,8 +2052,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     equipPart,
     unequipPart,
     dismissLootboxReveal,
-    setAdInterruption,
-    claimAdReward,
     setPointerTarget,
     getPerfStats,
     measureRtt,

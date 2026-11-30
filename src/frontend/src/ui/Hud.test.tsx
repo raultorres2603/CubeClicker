@@ -63,7 +63,6 @@ function hudMarkup({
   lootboxes = 0,
   minimized = false,
   blinking = false,
-  supportUrl,
   toggle = false,
 }: {
   clicks: number;
@@ -75,7 +74,6 @@ function hudMarkup({
   lootboxes?: number;
   minimized?: boolean;
   blinking?: boolean;
-  supportUrl?: string;
   toggle?: boolean;
 }): string {
   return (
@@ -97,9 +95,6 @@ function hudMarkup({
     `<p class="hud-row" data-row="faces-destroyed">${CUBE_ICON}Faces destroyed: <span data-stat="faces-destroyed">${facesDestroyed}</span></p>` +
     `<p class="hud-row" data-row="server">${SERVER_ICON}Server <span data-stat="server">${server}</span></p>` +
     '</div>' +
-    (supportUrl === undefined
-      ? ''
-      : `<a class="hud-support" href="${supportUrl}" target="_blank" rel="noopener noreferrer">Support CubeClicker</a>`) +
     (toggle
       ? `<button type="button" aria-expanded="${minimized ? 'false' : 'true'}" aria-label="Toggle HUD"></button>`
       : '') +
@@ -415,82 +410,6 @@ describe('responsive overlay contract', () => {
     expect(html).not.toContain('<a ');
     expect(html).not.toContain('tabindex');
     expect(html).not.toContain('aria-live');
-  });
-});
-
-describe('Hud donation link (AC-22)', () => {
-  const SUPPORT_URL = 'https://support.example.test/donate';
-
-  it('renders exactly one Support CubeClicker anchor after the stat grid when a URL is set', () => {
-    const html = renderToStaticMarkup(
-      <Hud
-        stats={{ clicks: 3, facesDestroyed: 1, coins: 2 }}
-        levelIndex={1}
-        serverId={5}
-        keys={4}
-        lootboxes={2}
-        supportUrl={SUPPORT_URL}
-      />,
-    );
-
-    expect(html).toBe(
-      hudMarkup({
-        clicks: 3,
-        facesDestroyed: 1,
-        coins: '2.00',
-        cube: 2,
-        server: 5,
-        keys: 4,
-        lootboxes: 2,
-        supportUrl: SUPPORT_URL,
-      }),
-    );
-    expect(html.split('<a ').length - 1).toBe(1);
-    expect(html.indexOf('class="hud-grid"')).toBeLessThan(html.indexOf('class="hud-support"'));
-  });
-
-  it('renders the outbound-safe attributes and exact label in the live HUD', () => {
-    const { container } = render(
-      <Hud
-        stats={{ clicks: 0, facesDestroyed: 0 }}
-        levelIndex={0}
-        serverId={0}
-        supportUrl={SUPPORT_URL}
-      />,
-    );
-    const link = screen.getByRole('link', { name: 'Support CubeClicker' });
-
-    expect(link.getAttribute('href')).toBe(SUPPORT_URL);
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(link.textContent).toBe('Support CubeClicker');
-    expect(link.getAttribute('class')).toBe('hud-support');
-    expect(container.querySelectorAll('a')).toHaveLength(1);
-  });
-
-  it('renders no link for unset, empty or unsafe URLs (AC-22)', () => {
-    for (const supportUrl of [
-      undefined,
-      null,
-      '',
-      '   ',
-      'javascript:alert(1)',
-      'http://support.example.test/donate',
-      '/donate',
-    ]) {
-      const html = renderToStaticMarkup(
-        <Hud
-          stats={{ clicks: 3, facesDestroyed: 1 }}
-          levelIndex={1}
-          serverId={5}
-          supportUrl={supportUrl}
-        />,
-      );
-
-      expect(html).not.toContain('Support CubeClicker');
-      expect(html).not.toContain('<a ');
-      expect(html).toBe(hudMarkup({ clicks: 3, facesDestroyed: 1, cube: 2, server: 5 }));
-    }
   });
 });
 

@@ -15,21 +15,6 @@ Docs and agents should use these terms as defined here rather than informal syno
 **Definition:** A compact, per-**game server** ticker of notable events the backend has already validated — cube cleared, fast clear, level milestone, epic loot, member joined and member left (an explicit leave or a grace expiry on a server that survives). The hub derives each event on the server that owns it, accepts at most one event per server per second, and keeps the newest 20 in memory (newest first); an event is **live for five seconds** (`ACTIVITY_EVENT_TTL_MS = 5000`). The hub's `welcome` and `worldEntered` snapshots carry only events younger than five seconds, so a joining or reconnecting member never sees stale activity, and the frontend expires each line 5000 ms after it first receives it, so a line disappears even when no newer event arrives. The frontend shows the five newest live entries in a non-interactive, non-live ticker below the connection banner; because the cadence is one event per second and the window is five seconds, at most five events are live at once. The feed is server-derived and per server: it carries no free text (only server-issued names and catalog identifiers) and no history across restarts — a backend restart clears every feed.
 **Example:** `Player 2 joined` appears in the ticker of game server 1, stays for about five seconds and then disappears; a member reconnecting to that server sees only the events accepted in the last five seconds in the welcome snapshot.
 
-### ad claim
-
-**Definition:** The client→server request `{ type: 'claimAdReward', claimId }` that redeems a watched rewarded ad for the **ad reward**, plus the server's `adRewardClaimed` result. The server is authoritative: it checks the account, the `AD_REWARD_ENABLED` flag, a per-account 5/s limit and the rolling 24 h **ad cooldown**, then performs one atomic write (grant, timestamp, latest claim id and `economy_revision` together). The `claimId` is an opaque 1–64-character id; the latest successful id is replayable (the same id returns the persisted success with no second grant), retries of one ad attempt keep the same id, and every new attempt gets a fresh one. An unacknowledged claim is persisted account-scoped and retried with bounded backoff; definitive rejections clear it and retryable errors keep it.
-**Example:** A watched ad sends `claimAdReward { claimId: "a0e7…" }`, the server grants `+1 lootbox, +1 key, +25 coins` and answers `adRewardClaimed`; after a lost response the same id is retried and replays the success without granting again.
-
-### ad cooldown
-
-**Definition:** The server-authoritative rolling `24 * 60 * 60 * 1000` ms window after the latest successful **ad claim** (`last_ad_reward_at`) during which a new claim with a different id is rejected with the closed error code `ad_cooldown`. It is measured on the server clock, independent of timezone and the client clock; a different id after the window is a fresh claim subject to the same one-per-window cap. Attempts that are dismissed, no-fill, timed out, errored, consent-denied, rate-limited or unavailable never start or extend it. Every tab of an account shares it, and the free-lootbox panel renders it as `Next free lootbox in HH:MM:SS`.
-**Example:** A claim at T is rejected at `T + 86 399 999` ms and succeeds at `T + 86 400 000` ms.
-
-### ad reward
-
-**Definition:** The fixed, server-authoritative grant for one successful **ad claim**: **1 lootbox + 1 key + `AD_REWARD_COINS` coins** (25, equal to five cube completions at the base `COINS_PER_CUBE = 5`). It is deterministic, unlike the unopened **lootbox**'s existing v3 random draw, and is delivered as `adRewardClaimed` plus the absolute `economyUpdate`/`customizationUpdate`; the client never adds it locally. A **guest** never receives it.
-**Example:** Watching one rewarded ad grants `+1 lootbox, +1 key, +25 coins`, and the new lootbox still draws its own random part when opened.
-
 ### appearance
 
 **Definition:** The equipped look of a player's spaceship, expressed as a map from **part slot** to a part id; a missing slot resolves to that slot's standard part. Slots are equipped and unequipped independently, so a loadout may be asymmetric (for example a silver port wing and a gold starboard wing). It is persisted per **account** in the `user_economy.appearance` column and is also the **public appearance projection**: every **server member**'s equipped map is carried on the wire (`MemberState.appearance` and the `memberAppearance` frame) and rendered as that member's **remote ship** while that member is being **spectated**, so other players see the real loadout. The projection carries only slot→part-id strings — inventory counts, coins, upgrades and account identity are never public. **Guests** keep an ephemeral copy for the session and report it to the server so their ship is visible to others. Changing appearance updates the live 3D preview and the in-game pointer ship.
@@ -65,11 +50,6 @@ Docs and agents should use these terms as defined here rather than informal syno
 **Definition:** The fixed position of a **cube level** in the game's flat world plane. In the single-player mode, the first cube level sits at the origin and each new cube level spawns at the previous cube's world position plus the travel-direction offset of 24 world units (left, right, above or below), so the walk accumulates across levels. In online play, the **game server** assigns every **server member**'s cube a slot position on that server's ring layout — slot `s` of capacity X sits at angle `2π·(s−1)/X` and radius `X·24/(2π)` on the world plane — so occupancy is guaranteed by construction and no two members' cubes share a position; a member's position stays fixed while they remain on the server. The camera always rests above the current cube's world position, looking at it.
 **Example:** In single-player, a cube level that travels to the right puts the next cube at 24 world units to the right of the finished one, and two consecutive rightward travels land at 48 world units. Online with X = 10, the member in slot 1 has their cube at approximately (38.2, 0, 0), and slot 2's cube sits 24 world units away along the ring's arc.
 
-### donation link
-
-**Definition:** The single optional outbound `Support CubeClicker` link to the owner-supplied donation destination (`VITE_SUPPORT_URL`). It renders only for an absolute `https://` URL with a host, in at most one place per component (the HUD and the free-lootbox panel), with `target="_blank"` and `rel="noopener noreferrer"`; `javascript:`, `http:` and relative values never render. CubeClicker performs no payment processing, backend call, cookie or tracking for it, and the link is visible even when ads are disabled. It is deliberately distinct from the `Get help` link to `/help.html` shown for an unconfirmed watched-ad reward.
-**Example:** Setting `VITE_SUPPORT_URL=https://example.com/support` renders one `Support CubeClicker` link in the HUD and one in the free-lootbox panel, both opening the donation page in a new tab.
-
 ### face
 
 **Definition:** One of the six flat sides of the cube — front, back, left, right, top and bottom — each an N×N grid of **mini-cubes**, where N is the cube level's random grid size (3 to 7), identical on all six faces. A face is cleared (and disappears from the cube) when its last mini-cube is destroyed.
@@ -79,11 +59,6 @@ Docs and agents should use these terms as defined here rather than informal syno
 
 **Definition:** The colour and rarity recipe of a generated **part** — one of twelve finishes, six rare (`Chrome`, `Azure`, `Ember`, `Jade`, `Steel`, `Ivory`) and six epic (`Abyss`, `Aurum`, `Violet`, `Crimson`, `Plasma`, `Solar`). A finish sets the part's `color`, `accent` and rarity; the hangar's **form and finish picker** chooses a form first and then one of its 12 finish cells (or one of the 3 classic cells, 1 on `shot`). A generated part id is `slot-form-finish` and its name is `<Finish> <Form> <noun>`.
 **Example:** `hull-dart-chrome` is the rare `Chrome` finish on the `Dart` hull, rendering `#c9d4e2` with the `#ffffff` accent.
-
-### free lootbox
-
-**Definition:** The optional, once-per-account-per-rolling-24 h rewarded-ad offer behind the `Free lootbox` menu: a signed-in player may watch one rewarded ad to receive the **ad reward** (1 lootbox + 1 key + 25 coins). The menu shows the exact reward, the current v3 odds, all 1,340 lootable **parts** and the **ad cooldown** before the player opts in; no reward is granted if the ad is not completed, and dismissed/no-fill/error/consent-denied attempts consume no cooldown. **Guests** see the menu with a `Sign in to claim your free lootbox` gate and are never shown an ad. The name describes the offer, not a lootbox granted by ordinary play.
-**Example:** `Daily free lootbox` shows `+1 lootbox`, `+1 key`, `+25 coins` and `Available now`; after watching the ad the claim grants them and the countdown starts at `24:00:00`.
 
 ### game server
 

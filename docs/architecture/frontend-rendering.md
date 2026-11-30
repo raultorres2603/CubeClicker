@@ -135,80 +135,6 @@ The 3D lootbox reveal is a second, deliberately small three.js presentation of a
 - **Deferred chunk.** The component and its three.js imports stay behind the existing `DeferredSpaceshipCustomizationPanel` dynamic import, so the entry graph remains Three-free and the bundle-budget gate is unchanged (§ Loading and code splitting).
 - **Reduced motion and fallback.** With reduced motion the component renders exactly one static rest-pose frame and schedules no further frame. If the renderer or the stage cannot be constructed, the card stays complete and the stage is replaced by a static inline-SVG ship fallback. The reveal root is a non-live `role="group" aria-live="off"` region labelled `Lootbox reveal: <part name>`; it is non-modal (no scrim, no focus trap, the game and the customization toggle stay interactive), and `Escape`, `Dismiss` and `Equip` are the only dismissal paths.
 
-## Free-lootbox panel (rewarded ads)
-
-Added by feature `rewarded-ads-monetization` (2026-11-30); the full contract is in the
-[feature spec](../features/rewarded-ads-monetization/spec.md). The optional daily **free lootbox**
-is a lazy panel beside the hangar: its entry and disclosure are client-local presentation, while
-the reward, the cooldown and the claim result stay server-authoritative.
-
-**Entry and lazy chunk.** `App` renders the native `FreeLootboxToggle`
-(`<button type="button" className="free-lootbox-toggle" aria-expanded={open}>`, labelled
-`Free lootbox`) only while ads are enabled and the player is a guest (sign-in gate) or an account
-whose placement carried `adReward`. The panel is imported only through
-`DeferredFreeLootboxPanel`'s dynamic `import()`: a closed panel requests no chunk, a pending import
-renders `Loading free lootbox…` as `role="status"`, and a rejected import renders
-`Free lootbox could not be loaded.` as `role="alert"` with a `Try again` button that re-runs the
-loader. The emitted panel chunk is `FreeLootboxPanel-<hash>.js` (`initial=false`), so the
-Three-free entry and the existing budget gates are unchanged.
-
-**Disclosure and pagination.** The panel is a non-modal `<section>` labelled by its title
-`Daily free lootbox`, with an `Ad` label, the exact reward (`+1 lootbox`, `+1 key`, `+25 coins`),
-the derived v3 odds (`75% rare / 25% epic`), `1,340 lootable parts` and the derived per-part
-chances (`0.1119%` rare / `0.0373%` epic), all computed from the exported
-`LOOT_WEIGHT`/`deriveLootOdds()` over the mirrored catalog rather than hard-coded. The accessible
-`View all 1,340 possible rewards` control opens a list of exactly **50 rows per page** (27 pages;
-the last page has 40), each row exposing the part id and name; walking every page yields exactly
-1,340 unique ids and the 11 standard parts are absent, because they are always owned and never
-looted. The panel states `No reward if you do not complete the ad.` and links `/privacy.html`,
-`/cookies.html` and `/terms.html`.
-
-**Countdown and states.** With no previous claim the panel shows `Available now` and an enabled
-`Watch ad`. With `nextAvailableAt` in the future it shows `Next free lootbox in HH:MM:SS`,
-disables `Watch ad` and sends no ad request; the remaining time is computed once at receipt from
-the server's `nextAvailableAt − serverTime`, and the displayed seconds use `Math.ceil`,
-decrementing locally one second at a time. The countdown is `role="timer"` with
-`aria-live="off"`; `role="status"` is reserved for claim results and availability changes. A guest
-sees `Sign in to claim your free lootbox` and a `Sign in` control (no `Watch ad`), which calls the
-existing `AuthGate.backToLogin()`; after the account rejoin the panel reappears with the
-welcome-delivered `adReward`. An account without a placement `adReward` (frontend on, backend flag
-off) shows the pinned `Ad rewards are unavailable right now` and no `Watch ad`, so the client never
-starts an ad the server would reject.
-
-**Consent, script and confirmation.** Opening the panel does nothing ad-related. Only the explicit
-`Watch ad` click runs `consent.ensureConsent()` and then `provider.init()`; the shipped production
-gate is the client-side TCF v2 `__tcfapi` adapter described in the README (no `__tcfapi` → false,
-`gdprApplies === false` → true, otherwise a non-empty `tcString` plus purposes 1/2, plus 3/4 for
-personalized ads; timeout/error → false). A denied gate inserts no script and shows
-`Ads need your consent to load.` with a privacy-choices link; a script failure shows
-`Ads are unavailable.`; neither consumes the cooldown. When a placement is available,
-`beforeReward` renders the confirmation prompt and its `Watch ad` button calls `showAdFn()`; only
-`onViewed()` creates and sends the claim, `onDismissed()` sends none, and every
-no-fill/timeout/error/not-ready/invalid/ignored/other status shows
-`No ad available right now. Try again later.` without consuming the cooldown.
-
-**Interruption.** `beforeAd()` synchronously calls `session.setAdInterruption(true)` and
-`afterAd()`/every `adBreakDone()` call it false idempotently. While interrupted, the session
-freezes simulation advance, input dispatch, clock-based accrual and outbound gameplay messages;
-the claim frame is the only outbound message allowed, and the snapshot publishes `adInterrupted`.
-Audio is absent, so the “mute” part is a no-op. The claim lifecycle (pending persistence,
-backoff, 23 h expiry, definitive/retryable classification) is owned by the session and documented
-in [realtime](realtime.md#pending-claim-replay).
-
-**Donation and help links.** `SupportLink` renders exactly one
-`<a href="<url>" target="_blank" rel="noopener noreferrer">Support CubeClicker</a>` per component
-(the HUD and the panel), and only when `VITE_SUPPORT_URL` is an absolute `https://` URL with a
-host; `javascript:`, `http:` and relative values never render, and the link is independent of ads
-being enabled. A failed, expired or definitively rejected watched-ad claim shows a persistent
-`Reward not confirmed` notice with a `Get help` link to the static `/help.html` page — a separate
-destination from the donation link. The six static pages and `ads.txt` are served by the frontend
-`public/` tree, not the SPA route (see [containerization](containerization.md) and
-[vercel-render-neon](vercel-render-neon.md)).
-
-**Accessibility.** Native keyboard-operable controls with a visible `:focus-visible` ring; the
-panel does not trap focus, closes on `Escape` and returns focus to the toggle; reduced motion
-disables its transitions while the text and countdown stay readable.
-
 ## Menu motion
 
 Two player-opened menus animate when they mount — the hangar panel (`.customization-panel`, normal state only) and the crew list (`.user-panel .users-list`) — plus a short fade on every hangar tab switch. All of it is CSS: five `@keyframes` in [`game-view.css`](../../src/frontend/src/ui/game-view.css) driven by four `MOTION` durations mirrored as `--motion-*` on `main`; no JavaScript, timer or `requestAnimationFrame` is involved, and nothing is disabled while the sequence runs (no `pointer-events`, `inert`, delayed handler or focus move).
@@ -252,8 +178,6 @@ The reveal is non-modal: there is no full-screen scrim and no `data-reveal-activ
 
 **Deferred customization preview.** [`App`](../../src/frontend/src/App.tsx) renders [`DeferredSpaceshipCustomizationPanel`](../../src/frontend/src/ui/DeferredSpaceshipCustomizationPanel.tsx), which dynamically imports the panel (`SpaceshipCustomizationPanel → SpaceshipPreview → render/preview → three`) only when the customization toggle opens. Pending renders `Loading customization…` with `role="status"`; a rejection renders `Customization could not be loaded.` with `role="alert"` and a `Try again` button that retries the import; the resolved panel keeps the existing `.customization-panel` and `Open lootbox` controls.
 
-**Deferred free-lootbox panel.** [`DeferredFreeLootboxPanel`](../../src/frontend/src/ui/DeferredFreeLootboxPanel.tsx) follows the same pattern for the rewarded-ads panel: it dynamically imports `FreeLootboxPanel` only when the free-lootbox toggle opens, renders `Loading free lootbox…`/`Free lootbox could not be loaded.` with the pinned `role="status"`/`role="alert"` semantics, and keeps the panel out of the initial closure (§ Free-lootbox panel).
-
 **Chunk graph.** The expected post-split graph is:
 
 ```text
@@ -263,7 +187,6 @@ index.html
        └─ dynamic:
             ├─ assets/browser-env-<hash>.js            game runtime: browser env, scene, picking
             ├─ assets/SpaceshipCustomizationPanel-<hash>.js   customization preview
-            ├─ assets/FreeLootboxPanel-<hash>.js        rewarded-ads free-lootbox panel (lazy)
             └─ assets/cursor-ship-<hash>.js            pointer-ship visuals (shared by both)
                  every dynamic chunk statically imports assets/three-<hash>.js;
                  the entry closure never does

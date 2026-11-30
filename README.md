@@ -47,7 +47,7 @@ Both ports are bound to loopback (`127.0.0.1`) only.
 | `npm run coverage` | Vitest with V8 coverage in all workspaces (thresholds ≥ 80% statements/branches/functions/lines per workspace) |
 | `npm run build` | build all workspaces. The frontend build enforces the bundle budget (initial 150,000 B, Three.js 165,000 B, total 300,000 B gzip) and fails on a violation |
 | `npm run dev` | start the full local environment with hot reload (equivalent to `podman compose up`) |
-| `npm run smoke` | containerized end-to-end smoke test, including the production static-delivery checks for `/ads.txt` and the six legal/info pages (equivalent to `podman compose -f compose.yaml -f compose.smoke.yaml run --rm smoke`) |
+| `npm run smoke` | containerized end-to-end smoke test, including the production static-delivery checks (equivalent to `podman compose -f compose.yaml -f compose.smoke.yaml run --rm smoke`) |
 
 ### Performance benchmark
 
@@ -91,41 +91,9 @@ Both commands produce reproducible evidence recorded in the feature build logs; 
 | `SESSION_COOKIE_SECURE` | `false` | set the session cookie `Secure` flag (enable in production over HTTPS) |
 | `LOG_LEVEL` | `debug` | backend Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`); the compose backend passes it with default `debug` |
 | `METRICS_ENABLED` | `true` | serve the `GET /metrics` route; compose defaults `true` on the loopback, the deployed Render service sets `false` (public host, no path filter); `false` removes the route (the path returns `404`) |
-| `VITE_PERF_OVERLAY` | `false` | dev-only performance overlay, including the ad counters row; only the exact value `true` enables it (frontend build-time variable) |
-| `VITE_ADS_ENABLED` | `false` | rewarded-ads frontend switch: the free-lootbox entry exists only when this is the exact string `true` (frontend build-time variable) |
-| `VITE_ADSENSE_CLIENT` | _(empty)_ | AdSense publisher ID: `ca-pub-` followed by exactly 16 digits; required when `VITE_ADS_ENABLED=true` and validated whenever non-empty (a bad value fails the build naming the variable) |
-| `VITE_AD_PROVIDER` | `fake` | ad provider: exactly `fake` or `adsense`; a production build with ads enabled requires `adsense` |
-| `VITE_SUPPORT_URL` | _(empty)_ | optional donation destination; must be an absolute `https://` URL with a host or no `Support CubeClicker` link renders |
-| `AD_REWARD_ENABLED` | `false` | backend rewarded-ads kill switch: exactly `true`/`false`/`1`/`0`; missing/undefined and the empty string read `false`; any other non-empty value fails startup naming `AD_REWARD_ENABLED` |
+| `VITE_PERF_OVERLAY` | `false` | dev-only performance overlay; only the exact value `true` enables it (frontend build-time variable) |
 
 The defaults work out of the box. `.env` files are user-owned and off-limits to agents; the canonical way to override a value is a shell export, e.g. `BACKEND_PORT=9090 podman compose up`, though a gitignored `.env` consumed by the compose provider works too because compose interpolates it. Secrets (database password, SMTP credentials) are supplied via environment variables at runtime and are never committed or baked into images.
-
-### Rewarded ads and donations (dark by default)
-
-The optional **Free lootbox** menu grants **1 lootbox + 1 key + 25 coins** for watching one rewarded ad, at most once per signed-in **account** per rolling **24 hours**. Guests see the same menu with a `Sign in to claim your free lootbox` gate and are never shown an ad. The grant is server-authoritative: one atomic write, a per-account 5/s claim limit and the 24 h cooldown; every tab of the account shares the cooldown. The reward never changes the v3 loot odds — an unopened lootbox keeps its normal random draw. There is no shop, payment processing or paid item; the only other monetization surface is the optional outbound **`Support CubeClicker`** donation link. The full contract is the [`rewarded-ads-monetization` spec](docs/features/rewarded-ads-monetization/spec.md); the terms are in the [glossary](docs/product/glossary.md#free-lootbox).
-
-**Dark by default.** `VITE_ADS_ENABLED=false`, `VITE_AD_PROVIDER=fake` and `AD_REWARD_ENABLED=false` are the shipped defaults: with ads off the app renders no free-lootbox toggle or panel, inserts no AdSense script, and makes no consent, provider-init, `adBreak` or `claimAdReward` call. Development and tests use the deterministic `FakeAdProvider`, which performs no network I/O; no test, CI job or containerized smoke loads the real script.
-
-**The five values.** Enabling real ads is configuration only — no code change:
-
-- **Frontend, build-time (public `VITE_*` values):** `VITE_ADS_ENABLED`, `VITE_ADSENSE_CLIENT`, `VITE_AD_PROVIDER` and `VITE_SUPPORT_URL`. In deployment set them as public environment values on the Vercel frontend project (per environment) or export them for a local build; Vite inlines them, so a rebuild/redeploy is required. The publisher ID and donation URL are public, not secrets.
-- **Backend, runtime:** `AD_REWARD_ENABLED` is a non-secret boolean owned in the **Render dashboard** for each service. It is not part of the eleven-name deploy guard or the nine-name sync and is not committed to `render.yaml`; `compose.yaml` passes it locally with default `false`.
-
-Locally, `compose.yaml` passes all five names with safe defaults, so the dark stack needs no setup. Override them from the shell for a dev-only exercise (the development default provider is fake; the real adapter is an explicit owner opt-in and adds the AdSense `data-adbreak-test="on"` attribute):
-
-```bash
-VITE_ADS_ENABLED=true VITE_AD_PROVIDER=adsense VITE_ADSENSE_CLIENT=ca-pub-1234567890123456 podman compose up
-```
-
-`AD_REWARD_ENABLED` accepts exactly `true`, `false`, `1` or `0`. **Missing/undefined and the empty string read `false`** — the intentional Render-dashboard safe default — while any other non-empty value fails startup with an error naming `AD_REWARD_ENABLED`. A Render Blueprint recreation therefore defaults ads off, and the owner must re-enable them explicitly.
-
-**`ads.txt`.** `src/frontend/public/ads.txt` is served at `https://<frontend-host>/ads.txt` as `text/plain` and is deliberately a comment-only placeholder while ads are dark. Before enabling real ads the owner replaces it with the single AdSense seller line `google.com, pub-<16-digit publisher id>, DIRECT, f08c47fec0942fa0`. The frontend build runs `node scripts/check-ads-txt.mjs` after Vite and the bundle-budget gate: with `VITE_ADS_ENABLED=true`, a missing or mismatched line fails the build with `ads.txt: missing matching seller line for <client>` (exit `1`); a non-empty `VITE_ADSENSE_CLIENT` is validated even while ads are disabled (invalid → exit `1` naming `VITE_ADSENSE_CLIENT`). `src/frontend/vercel.json` excludes `/ads.txt` and `*.html` from the SPA rewrite, so the static files always win over the app shell.
-
-**Consent.** The explicit `Watch ad` click first runs the consent gate. The shipped production gate is a client-side IAB TCF v2 adapter over `window.__tcfapi` (`ping`/`getTCData`/`addEventListener`): no `__tcfapi` → ads unavailable; `gdprApplies === false` → allowed; otherwise a non-empty `tcString` plus purposes 1 and 2 (and purposes 3/4 for personalized ads) is required; timeout or an API error → unavailable. No script or ad request happens before consent, and a denied gate shows `Ads need your consent to load.` The CMP is owner-configured (Google-certified); the adapter adds no backend secret or configuration value.
-
-**Legal and help pages.** Six static pages ship in the same frontend build and are never the SPA shell: `privacy.html`, `cookies.html`, `terms.html`, `about.html`, `how-to-play.html` and `help.html`. The free-lootbox panel links privacy/cookies/terms. An unconfirmed, expired or definitively rejected watched-ad reward shows `Reward not confirmed` with a `Get help` link to `/help.html` — deliberately distinct from the donation link. `/help.html` explains the retry/keep-the-tab-open behavior, what to include (account email or username and approximate time, never a password) and the GitHub Issues contact route. The committed copy is a product draft pending legal review.
-
-**Owner prerequisites and manual verification.** Real ads stay off until the owner completes the external actions: AdSense/H5 Games approval, a custom domain with the real `ads.txt` seller line, a Google-certified CMP, legal review and the five values. CI and the containerized smoke never load the real ad script, so the first real fill/view is **manual owner evidence**: no script/request with ads off; with ads on, the consent gate appears, one rewarded ad plays, the reward (`+1 lootbox`, `+1 key`, `+25 coins`) appears once, the cooldown shows `Next free lootbox in HH:MM:SS`, another tab shows the cooldown without a success message, and a dismissed/no-fill ad consumes no cooldown. Record that evidence in the feature build log; deployment-owned values are documented in [`docs/architecture/vercel-render-neon.md`](docs/architecture/vercel-render-neon.md).
 
 ### Vite dev proxy (host-only runs)
 
@@ -274,7 +242,7 @@ METRICS_ENABLED=false podman compose up
 VITE_PERF_OVERLAY=true podman compose up
 ```
 
-`VITE_PERF_OVERLAY=true` shows the dev-only performance overlay (frame time, quality tier, draw calls, triangles, WebSocket RTT and the ad counters row). It is a build-time Vite variable: a running dev server must be restarted to pick it up, and production builds leave it unset.
+`VITE_PERF_OVERLAY=true` shows the dev-only performance overlay (frame time, quality tier, draw calls, triangles and WebSocket RTT). It is a build-time Vite variable: a running dev server must be restarted to pick it up, and production builds leave it unset.
 
 ### Database lifecycle
 

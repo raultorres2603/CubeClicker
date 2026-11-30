@@ -22,17 +22,13 @@
 //   4. frontend GET  <frontend>/ -> 200 + text/html + cache-control no-cache + the SPA shell
 //   5. frontend GET  <frontend>/deep/link -> 200 + text/html + the SPA shell (rewrite fallback)
 //   6. frontend GET  <frontend>/assets/does-not-exist.js -> 404, never the SPA shell
-//   7. frontend GET  <frontend>/ads.txt -> 200 + text/plain + a non-empty body, never the SPA shell
-//   8. frontend GET  <frontend>/{privacy,cookies,terms,about,how-to-play,help}.html -> 200 +
-//      text/html with the page's pinned <h1>, never the SPA shell (AC-23/AC-24). Checks 7–8
-//      fetch bytes only: no script is executed and no ad network is contacted (AC-28).
-//   9. WebSocket wss:// with the allowed Origin -> hello, guest join/welcome, explode ack
-//  10. WebSocket wss:// with a disallowed Origin -> no session and no hello: HTTP 403 on the
+//   7. WebSocket wss:// with the allowed Origin -> hello, guest join/welcome, explode ack
+//   8. WebSocket wss:// with a disallowed Origin -> no session and no hello: HTTP 403 on the
 //      upgrade (current backend) or a post-upgrade close 1008
 //
 // Node's global WebSocket accepts a non-standard `{ headers }` init object (undici's
 // `WebSocketInit`); browsers do not, but this script is Node-only and an explicit
-// `Origin` is the only way to prove the upgrade allowlist. Check 10 instead opens a raw
+// `Origin` is the only way to prove the upgrade allowlist. Check 8 instead opens a raw
 // `node:http`/`node:https` upgrade so the handshake status and the close frame are both
 // observable: undici collapses a denied handshake into `error` plus close 1006, which
 // cannot distinguish a correct 403 from a dropped connection.
@@ -46,19 +42,6 @@ const HEALTH_BODY = '{"status":"ok"}';
 const CORS_ALLOW_METHODS = 'GET,POST,OPTIONS';
 const CORS_ALLOW_HEADERS = 'Content-Type,Accept';
 const CORS_MAX_AGE = '600';
-/**
- * Static delivery contract (AC-23/AC-24): the six legal/info pages and their pinned first
- * heading. The rewrite also answers 200 `text/html` with the SPA shell, so the heading plus
- * the absence of `id="root"` is what proves the real static file is served.
- */
-const STATIC_PAGES = [
-  { path: '/privacy.html', name: 'privacy', heading: '<h1>Privacy</h1>' },
-  { path: '/cookies.html', name: 'cookies', heading: '<h1>Cookies</h1>' },
-  { path: '/terms.html', name: 'terms', heading: '<h1>Terms of service</h1>' },
-  { path: '/about.html', name: 'about', heading: '<h1>About CubeClicker</h1>' },
-  { path: '/how-to-play.html', name: 'how-to-play', heading: '<h1>How to play</h1>' },
-  { path: '/help.html', name: 'help', heading: '<h1>Reward not confirmed — what to do</h1>' },
-];
 
 const results = [];
 
@@ -177,11 +160,6 @@ function header(response, name) {
   return response.headers.get(name) ?? '';
 }
 
-/** The lowercase media type of a `content-type` value (`text/html; charset=utf-8` → `text/html`). */
-function mediaType(contentType) {
-  return contentType.split(';')[0].trim().toLowerCase();
-}
-
 function assertStatus(response, expected, url) {
   if (response.status !== expected) {
     throw new Error(`${url}: expected status ${expected}, got ${response.status}`);
@@ -289,40 +267,6 @@ async function checkFrontendMissingAsset(config) {
     throw new Error(`${url}: expected a real 404, got the SPA shell`);
   }
   return '404 without the SPA shell';
-}
-
-/** `/ads.txt` as a real static file: 200 `text/plain`, non-empty, never the SPA shell (AC-23). */
-async function checkAdsTxt(config) {
-  const url = `${config.frontend}/ads.txt`;
-  const response = await request(url, undefined, config.timeoutMs);
-  assertStatus(response, 200, url);
-  assertEqual(mediaType(header(response, 'content-type')), 'text/plain', `${url} content-type`);
-  const body = await response.text();
-  if (body.trim() === '') {
-    throw new Error(`${url}: expected a non-empty ads.txt body, got an empty response`);
-  }
-  if (body.includes('id="root"') || /<!doctype\s+html/i.test(body)) {
-    throw new Error(`${url}: expected ads.txt content, got the SPA shell`);
-  }
-  return '200 text/plain; non-empty body, not the SPA shell';
-}
-
-/** One legal/info page: 200 `text/html` with its pinned heading, never the SPA shell (AC-24). */
-async function checkStaticPage(config, page) {
-  const url = `${config.frontend}${page.path}`;
-  const response = await request(url, undefined, config.timeoutMs);
-  assertStatus(response, 200, url);
-  assertEqual(mediaType(header(response, 'content-type')), 'text/html', `${url} content-type`);
-  const body = await response.text();
-  if (body.includes('id="root"')) {
-    throw new Error(`${url}: expected the ${page.name} page, got the SPA shell`);
-  }
-  if (!body.includes(page.heading)) {
-    throw new Error(
-      `${url}: expected ${JSON.stringify(page.heading)} in the body, got ${JSON.stringify(body.slice(0, 80))}`,
-    );
-  }
-  return `200 text/html; ${page.heading}`;
 }
 
 /**
@@ -723,11 +667,6 @@ async function main() {
     ['frontend / serves the SPA shell with no-cache', () => checkFrontendShell(config)],
     ['frontend /deep/link serves the SPA fallback', () => checkFrontendDeepLink(config)],
     ['frontend /assets/does-not-exist.js is a real 404', () => checkFrontendMissingAsset(config)],
-    ['frontend /ads.txt is served as text/plain, not the SPA shell', () => checkAdsTxt(config)],
-    ...STATIC_PAGES.map((page) => [
-      `frontend ${page.path} is served as text/html (${page.name} page), not the SPA shell`,
-      () => checkStaticPage(config, page),
-    ]),
     [
       `WebSocket at ${config.ws} accepts Origin ${config.origin}: hello, guest join, explode`,
       () => checkWebSocketRoundTrip(config),

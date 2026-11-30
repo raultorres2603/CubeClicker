@@ -418,20 +418,14 @@ export function defaultPartForSlotV3(slot: SlotIdV3): string {
   return found.id;
 }
 
-/**
- * Loot weight by rarity: standard 0 (not lootable), rare 3, epic 1.
- *
- * Exported for the rewarded-ads disclosure (spec AC-5), which derives every displayed
- * aggregate/per-part percentage from the catalog weights instead of hard-coding them.
- */
-export const LOOT_WEIGHT: Readonly<Record<Rarity, number>> = {
+/** Loot weight by rarity: standard 0 (not lootable), rare 3, epic 1. */
+const LOOT_WEIGHT: Readonly<Record<Rarity, number>> = {
   standard: 0,
   rare: 3,
   epic: 1,
 };
 
-/** The 1,340 lootable rows in catalog order (every row with a positive weight). */
-export const LOOTABLE_PARTS: readonly PartDefV3[] = PART_CATALOG_V3.filter(
+const LOOTABLE_PARTS: readonly PartDefV3[] = PART_CATALOG_V3.filter(
   (part) => LOOT_WEIGHT[part.rarity] > 0,
 );
 
@@ -439,65 +433,6 @@ const LOOT_WEIGHT_TOTAL = LOOTABLE_PARTS.reduce(
   (total, part) => total + LOOT_WEIGHT[part.rarity],
   0,
 );
-
-/**
- * The derived loot disclosure (spec AC-5): the aggregate rarity split and the per-part
- * chance, computed from {@link LOOT_WEIGHT} over {@link LOOTABLE_PARTS}. Every value is a
- * percentage; the panel formats them (`75`, `25`, `0.1119`, `0.0373`) and never hard-codes
- * the catalog figures.
- */
-export interface DerivedLootOdds {
-  /** Sum of every lootable row's weight (2,680 for the pinned catalog). */
-  totalWeight: number;
-  /** Lootable row count (1,340). */
-  lootableCount: number;
-  /** Rare row count (670). */
-  rareCount: number;
-  /** Epic row count (670). */
-  epicCount: number;
-  /** Standard rows, which are always owned and never looted (11). */
-  standardCount: number;
-  /** Aggregate rare chance in percent (75). */
-  rarePercent: number;
-  /** Aggregate epic chance in percent (25). */
-  epicPercent: number;
-  /** One rare row's chance in percent (≈0.1119). */
-  rarePartPercent: number;
-  /** One epic row's chance in percent (≈0.0373). */
-  epicPartPercent: number;
-}
-
-/**
- * Derives the 75 / 25 aggregate split and the per-part chances from the exported weights.
- * Pure and allocation-only: no randomness, clock or I/O, so the panel can call it at
- * module scope and tests can recompute it from the catalog.
- */
-export function deriveLootOdds(): DerivedLootOdds {
-  let totalWeight = 0;
-  let rareCount = 0;
-  let epicCount = 0;
-  for (const part of LOOTABLE_PARTS) {
-    totalWeight += LOOT_WEIGHT[part.rarity];
-    if (part.rarity === 'rare') {
-      rareCount += 1;
-    } else if (part.rarity === 'epic') {
-      epicCount += 1;
-    }
-  }
-  const rareWeight = rareCount * LOOT_WEIGHT.rare;
-  const epicWeight = epicCount * LOOT_WEIGHT.epic;
-  return {
-    totalWeight,
-    lootableCount: LOOTABLE_PARTS.length,
-    rareCount,
-    epicCount,
-    standardCount: PART_CATALOG_V3.length - LOOTABLE_PARTS.length,
-    rarePercent: (rareWeight / totalWeight) * 100,
-    epicPercent: (epicWeight / totalWeight) * 100,
-    rarePartPercent: (LOOT_WEIGHT.rare / totalWeight) * 100,
-    epicPartPercent: (LOOT_WEIGHT.epic / totalWeight) * 100,
-  };
-}
 
 /**
  * One weighted draw over the 1,340 lootable rows in catalog order using the injected rng.

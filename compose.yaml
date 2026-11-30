@@ -51,7 +51,6 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-debug}"
       METRICS_ENABLED: "${METRICS_ENABLED:-true}"
       MAX_USERS_PER_SERVER: "${MAX_USERS_PER_SERVER:-10}"
-      AD_REWARD_ENABLED: "${AD_REWARD_ENABLED:-false}"
       DATABASE_URL: "${DATABASE_URL:-postgres://cubeclicker:cubeclicker@db:5432/cubeclicker}"
       DB_SCHEMA_BOOTSTRAP_ENABLED: "${DB_SCHEMA_BOOTSTRAP_ENABLED:-true}"
       DB_EXPIRED_TOKEN_CLEANUP_ENABLED: "${DB_EXPIRED_TOKEN_CLEANUP_ENABLED:-true}"
@@ -86,10 +85,6 @@ services:
       NODE_ENV: development
       VITE_WS_URL: "${VITE_WS_URL:-ws://localhost:8080/ws}"
       VITE_PERF_OVERLAY: "${VITE_PERF_OVERLAY:-false}"
-      VITE_ADS_ENABLED: "${VITE_ADS_ENABLED:-false}"
-      VITE_ADSENSE_CLIENT: "${VITE_ADSENSE_CLIENT:-}"
-      VITE_AD_PROVIDER: "${VITE_AD_PROVIDER:-fake}"
-      VITE_SUPPORT_URL: "${VITE_SUPPORT_URL:-}"
     volumes:
       - "./src/frontend:/app/src/frontend:z"
 

@@ -53,7 +53,5 @@ CREATE TABLE IF NOT EXISTS user_economy (
   appearance JSONB NOT NULL DEFAULT '{}'::jsonb,
   customization_version INT NOT NULL DEFAULT 2,
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_ad_reward_at TIMESTAMPTZ,
-  last_ad_claim_id TEXT
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

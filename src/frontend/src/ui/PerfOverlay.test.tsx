@@ -2,15 +2,8 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createAdMetrics } from '../ads/metrics';
 import type { PerfStats } from '../perf/overlay';
-import {
-  PerfOverlay,
-  PERF_RTT_POLL_MS,
-  PERF_STATS_POLL_MS,
-  formatAdMetricsRow,
-  type PerfOverlaySession,
-} from './PerfOverlay';
+import { PerfOverlay, PERF_RTT_POLL_MS, PERF_STATS_POLL_MS, type PerfOverlaySession } from './PerfOverlay';
 
 /**
  * Integration tier for the dev overlay (AC-20): the real component in jsdom against a fake
@@ -150,81 +143,5 @@ describe('PerfOverlay', () => {
     });
 
     expect(overlayText()).toBe(EMPTY_TEXT);
-  });
-
-  it('keeps the original five rows and adds no Ads row without adMetrics (AC-26)', async () => {
-    vi.useFakeTimers();
-    const session = createFakeSession();
-
-    await act(async () => {
-      render(<PerfOverlay session={session} />);
-    });
-
-    const overlay = screen.getByTestId('perf-overlay');
-    expect(overlay.querySelectorAll('div')).toHaveLength(5);
-    expect(overlayText()).toBe(SAMPLE_TEXT);
-    expect(overlayText()).not.toContain('Ads');
-  });
-
-  it('renders the sixth Ads row from the counters and refreshes it on the stats poll (AC-26)', async () => {
-    vi.useFakeTimers();
-    const session = createFakeSession();
-    const metrics = createAdMetrics();
-    metrics.recordMenuOpen();
-    metrics.recordAdRequest();
-    metrics.recordBreakDone('viewed');
-    metrics.recordViewed();
-    metrics.recordClaimAttempt();
-    metrics.recordClaimSuccess();
-
-    await act(async () => {
-      render(<PerfOverlay session={session} adMetrics={metrics} />);
-    });
-
-    const overlay = screen.getByTestId('perf-overlay');
-    expect(overlay.querySelectorAll('div')).toHaveLength(6);
-    expect(overlayText()).toBe(
-      SAMPLE_TEXT + 'Ads open 1 req 1 view 1 dismiss 0 claim 1/1/0/0',
-    );
-
-    metrics.recordDismissed();
-    metrics.recordBreakDone('dismissed');
-    metrics.recordClaimCooldown();
-    metrics.recordClaimError();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(PERF_STATS_POLL_MS);
-    });
-
-    expect(overlayText()).toBe(
-      SAMPLE_TEXT + 'Ads open 1 req 1 view 1 dismiss 1 claim 1/1/1/1',
-    );
-    // The Ads row reuses the stats poll; it does not add another interval.
-    expect(vi.getTimerCount()).toBe(2);
-  });
-});
-
-describe('formatAdMetricsRow', () => {
-  it('renders the zero snapshot with the pinned Ads label', () => {
-    const metrics = createAdMetrics();
-
-    expect(formatAdMetricsRow(metrics.snapshot())).toBe(
-      'Ads open 0 req 0 view 0 dismiss 0 claim 0/0/0/0',
-    );
-  });
-
-  it('renders every counter group in the pinned order', () => {
-    const metrics = createAdMetrics();
-    metrics.recordMenuOpen();
-    metrics.recordMenuOpen();
-    metrics.recordAdRequest();
-    metrics.recordViewed();
-    metrics.recordDismissed();
-    metrics.recordClaimAttempt();
-    metrics.recordClaimCooldown();
-
-    expect(formatAdMetricsRow(metrics.snapshot())).toBe(
-      'Ads open 2 req 1 view 1 dismiss 1 claim 1/0/1/0',
-    );
   });
 });

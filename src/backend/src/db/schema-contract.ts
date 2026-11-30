@@ -7,8 +7,7 @@
  * normative block in
  * `docs/features/db-schema-bootstrap-and-expiry-cleanup/spec.md` § Required
  * schema contract, which mirrors the consolidated `src/backend/src/db/schema.sql`
- * after migration 008 (the two rewarded-ads claim columns are appended from
- * `db/migrations/008_rewarded_ads.sql`).
+ * after migration 007.
  *
  * It is compile-time TypeScript on purpose: no runtime `.sql` file is loaded, so
  * the runtime image needs no extra copy and a table created by the bootstrap is
@@ -117,8 +116,6 @@ export const REQUIRED_TABLES: readonly RequiredTable[] = [
       'customization_version',
       'last_seen_at',
       'updated_at',
-      'last_ad_reward_at',
-      'last_ad_claim_id',
     ],
     statements: [
       `CREATE TABLE IF NOT EXISTS user_economy (
@@ -135,9 +132,7 @@ export const REQUIRED_TABLES: readonly RequiredTable[] = [
   appearance JSONB NOT NULL DEFAULT '{}'::jsonb,
   customization_version INT NOT NULL DEFAULT 2,
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_ad_reward_at TIMESTAMPTZ,
-  last_ad_claim_id TEXT
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );`,
     ],
   },

@@ -2689,15 +2689,12 @@ describe('observability wiring (T3)', () => {
       expect(response.statusCode).toBe(200);
       expect(response.headers['content-type']).toBe('text/plain; version=0.0.4; charset=utf-8');
       expect(response.headers['cache-control']).toBe('no-store');
-      // The scrape carries the whole catalog; block presence is order-agnostic here
-      // (the ad-claims counter sorts before db_pool_idle in the rendered body).
-      expect(response.body).toContain(
-        '# HELP cubeclicker_db_pool_idle Postgres pool idle connections at scrape.\n',
-      );
-      expect(response.body).toContain(
-        '# HELP cubeclicker_ad_claims_total Rewarded ad claims handled, by result.\n' +
-          '# TYPE cubeclicker_ad_claims_total counter\n',
-      );
+      // Sorted catalog: db_pool_idle is the first metric name.
+      expect(
+        response.body.startsWith(
+          '# HELP cubeclicker_db_pool_idle Postgres pool idle connections at scrape.\n',
+        ),
+      ).toBe(true);
       // The scrape-time collector reported the null pool as zeroes.
       expect(response.body).toContain('cubeclicker_db_pool_total 0');
       expect(response.body).toContain('cubeclicker_db_pool_idle 0');
@@ -3046,154 +3043,6 @@ describe('observability wiring (T3)', () => {
         bobClient.close();
       }
     } finally {
-      await app.close();
-    }
-  });
-});
-
-describe('rewarded ads integration (T6)', () => {
-  it('carries adReward on account join and a claim round-trip grants once and replays direct only (AC-3/AC-15/AC-16)', async () => {
-    const repo = new InMemoryEconomyRepository();
-    const app = buildApp({ AD_REWARD_ENABLED: 'true' }, {
-      now: () => 1_000_000,
-      random: () => () => 0,
-      auth: {
-        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
-        economy: repo,
-      },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const client = await connectClient(url);
-    const secondTab = await connectClient(url);
-
-    try {
-      expect(helloOf(await client.next()).type).toBe('hello');
-      expect(helloOf(await secondTab.next()).type).toBe('hello');
-
-      client.send({ type: 'join' });
-      const welcome = welcomeOf(await client.next());
-      expect(welcome.adReward).toEqual({
-        lastClaimedAt: null,
-        nextAvailableAt: null,
-        serverTime: '1970-01-01T00:16:40.000Z',
-      });
-
-      secondTab.send({ type: 'join' });
-      const secondWelcome = welcomeOf(await secondTab.next());
-      expect(secondWelcome.adReward).toEqual({
-        lastClaimedAt: null,
-        nextAvailableAt: null,
-        serverTime: '1970-01-01T00:16:40.000Z',
-      });
-      expect((await client.next()).type).toBe('memberJoined');
-
-      const expectedEconomy = {
-        type: 'economyUpdate',
-        coins: 25,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      };
-      const expectedCustomization = {
-        type: 'customizationUpdate',
-        lootboxes: 1,
-        keys: 1,
-        parts: {},
-        appearance: {},
-      };
-      const expectedClaim = {
-        type: 'adRewardClaimed',
-        claimId: 'claim-a',
-        reward: { lootboxes: 1, keys: 1, coins: 25 },
-        adReward: {
-          lastClaimedAt: '1970-01-01T00:16:40.000Z',
-          nextAvailableAt: '1970-01-02T00:16:40.000Z',
-          serverTime: '1970-01-01T00:16:40.000Z',
-        },
-      };
-
-      client.send({ type: 'claimAdReward', claimId: 'claim-a' });
-      expect(await nextWithoutLeaderboard(client)).toEqual(expectedEconomy);
-      expect(await nextWithoutLeaderboard(client)).toEqual(expectedCustomization);
-      expect(await nextWithoutLeaderboard(client)).toEqual(expectedClaim);
-
-      // The other tab receives the same absolute state plus the fanned claim frame, silently.
-      expect(await nextWithoutLeaderboard(secondTab)).toEqual(expectedEconomy);
-      expect(await nextWithoutLeaderboard(secondTab)).toEqual(expectedCustomization);
-      expect(await nextWithoutLeaderboard(secondTab)).toEqual(expectedClaim);
-
-      expect(await repo.findByUserId('u1')).toEqual({
-        coins: 25,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-      expect(await repo.findCustomizationByUserId('u1')).toEqual({
-        lootboxes: 1,
-        keys: 1,
-        parts: {},
-        appearance: {},
-      });
-      expect(await repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: 1_000_000 });
-
-      // A retry with the same id replays directly to the claiming connection only.
-      client.send({ type: 'claimAdReward', claimId: 'claim-a' });
-      expect(await nextWithoutLeaderboard(client)).toEqual(expectedClaim);
-      await expectNoFrame(secondTab);
-      expect(await repo.findByUserId('u1')).toEqual({
-        coins: 25,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-    } finally {
-      client.close();
-      secondTab.close();
-      await app.close();
-    }
-  });
-
-  it('omits adReward and rejects claims when the flag is missing (AC-3)', async () => {
-    const repo = new InMemoryEconomyRepository();
-    const app = buildApp({}, {
-      now: () => 1_000_000,
-      random: () => () => 0,
-      auth: {
-        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
-        economy: repo,
-      },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const account = await connectClient(url);
-    const guest = await connectClient(url);
-
-    try {
-      expect(helloOf(await account.next()).type).toBe('hello');
-      account.send({ type: 'join' });
-      expect('adReward' in welcomeOf(await account.next())).toBe(false);
-
-      expect(helloOf(await guest.next()).type).toBe('hello');
-      guest.send({ type: 'join' });
-      expect('adReward' in welcomeOf(await guest.next())).toBe(false);
-      expect((await account.next()).type).toBe('memberJoined');
-
-      account.send({ type: 'claimAdReward', claimId: 'claim-a' });
-      expect(await nextWithoutLeaderboard(account)).toEqual({
-        type: 'error',
-        code: 'ad_unavailable',
-      });
-      expect(await repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: null });
-      expect(await repo.findByUserId('u1')).toEqual({
-        coins: 0,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-    } finally {
-      account.close();
-      guest.close();
       await app.close();
     }
   });

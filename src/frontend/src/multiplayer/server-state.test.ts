@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ActivityEvent, EconomyState, LeaderboardSnapshot, MemberState, ServerMessage } from './protocol';
+import type { ActivityEvent, LeaderboardSnapshot, MemberState, ServerMessage } from './protocol';
 import {
   applyWorldSwap,
   createWorldState,
@@ -1398,46 +1398,6 @@ describe('reduceWorldState — economy (T8)', () => {
     const swapped = applyWorldSwap(pending);
     expect(swapped.self.economy).toEqual(ECO_B);
     expect(swapped.pendingWorldSwap).toBeNull();
-  });
-});
-
-describe('economyUpdate absolute adoption — no client revision guard (AC-19)', () => {
-  function accountStateWithEconomy(economy: EconomyState): WorldState {
-    return reduceWorldState(createWorldState(), {
-      ...WELCOME,
-      identity: { kind: 'account', accountId: 'acct-1', username: 'Player 1' },
-      economy,
-      roster: [SELF_MEMBER],
-    });
-  }
-
-  it('adopts an out-of-order lower snapshot absolutely instead of rejecting it', () => {
-    const state = accountStateWithEconomy({
-      coins: 40,
-      clicks: 12,
-      facesDestroyed: 5,
-      cubesDestroyed: 2,
-    });
-
-    const next = reduceWorldState(state, {
-      type: 'economyUpdate',
-      coins: 4,
-      clicks: 3,
-      facesDestroyed: 1,
-      cubesDestroyed: 1,
-    });
-
-    // No client revision guard exists: `economyUpdate` carries absolute totals, so even an
-    // out-of-order lower snapshot is adopted (the documented coin-economy transient).
-    expect(next.self.economy).toEqual({
-      coins: 4,
-      clicks: 3,
-      facesDestroyed: 1,
-      cubesDestroyed: 1,
-    });
-    expect(next.self.economy).not.toBe(state.self.economy);
-    expect(next.members).toBe(state.members);
-    expect(next.serverId).toBe(state.serverId);
   });
 });
 

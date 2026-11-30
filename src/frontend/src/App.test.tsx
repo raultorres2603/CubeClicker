@@ -5,17 +5,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AdSenseAdProvider } from './ads/adsense';
-import type { AdsConfig } from './ads/config';
-import { FakeAdProvider } from './ads/fake-provider';
-import { App, REDUCED_MOTION_COIN_POP_MS, createAuthGate, createConfiguredAdProvider } from './App';
+import { App, REDUCED_MOTION_COIN_POP_MS, createAuthGate } from './App';
 import { createBoard } from './game/board';
 import type { EngineSnapshot } from './game/engine';
 import { MOTION } from './game/motion';
 import { CUBE_STYLES } from './game/progression';
 import type { MultiplayerSnapshot, OnlineGameSession } from './game/session';
 import { GRID_SIZE, type CustomizationState, type GameStats, type LootboxGrant, type Phase } from './game/types';
-import type { ActivityEvent, AdRewardState, MemberState } from './multiplayer/protocol';
+import type { ActivityEvent, MemberState } from './multiplayer/protocol';
 import type { LeaderboardSnapshot } from './multiplayer/protocol';
 import type { WorldState } from './multiplayer/server-state';
 import { submitAuthForm, type AuthFormStore } from './ui/AuthForms';
@@ -2242,7 +2239,7 @@ describe('App — level banner and upgrade pulse (AC-40, AC-43)', () => {
     expect(measureRtt).not.toHaveBeenCalled();
   });
 
-  it('renders the dev overlay with its exact labels when VITE_PERF_OVERLAY is true (AC-20, AC-26)', async () => {
+  it('renders the dev overlay with its exact labels when VITE_PERF_OVERLAY is true (AC-20)', async () => {
     vi.stubEnv('VITE_PERF_OVERLAY', 'true');
     const getPerfStats = vi.fn(() => ({ frameMs: 16.7, tier: 'high' as const, drawCalls: 42, triangles: 1000 }));
     const measureRtt = vi.fn(() => Promise.resolve(24));
@@ -2256,273 +2253,13 @@ describe('App — level banner and upgrade pulse (AC-40, AC-43)', () => {
     const overlay = await screen.findByTestId('perf-overlay');
     await waitFor(() => {
       expect(overlay.textContent).toBe(
-        'Frame 16.7 ms' +
-          'Quality high' +
-          'Draw calls 42' +
-          'Triangles 1000' +
-          'WS RTT 24 ms' +
-          'Ads open 0 req 0 view 0 dismiss 0 claim 0/0/0/0',
+        'Frame 16.7 ms' + 'Quality high' + 'Draw calls 42' + 'Triangles 1000' + 'WS RTT 24 ms',
       );
     });
 
     expect(overlay.tagName).toBe('ASIDE');
     expect(overlay.getAttribute('aria-live')).toBe('off');
-    expect(overlay.querySelectorAll('div')).toHaveLength(6);
     expect(getPerfStats).toHaveBeenCalledTimes(1);
     expect(measureRtt).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('App — rewarded ads wiring (AC-2, AC-3, AC-8, AC-15, AC-22, AC-26, AC-34)', () => {
-  const ADS_CLIENT = 'ca-pub-1234567890123456';
-  const AVAILABLE_AD_REWARD: AdRewardState = {
-    lastClaimedAt: null,
-    nextAvailableAt: null,
-    serverTime: '2026-11-30T12:00:00.000Z',
-  };
-
-  /** The dark-safe fake configuration used by the enabled-wiring cases. */
-  function enableFakeAds(): void {
-    vi.stubEnv('VITE_ADS_ENABLED', 'true');
-    vi.stubEnv('VITE_ADSENSE_CLIENT', ADS_CLIENT);
-    vi.stubEnv('VITE_AD_PROVIDER', 'fake');
-  }
-
-  it('stays dark by default: no toggle, panel, ad script, consent or claim (AC-2)', () => {
-    const claimAdReward = vi.fn();
-    const setAdInterruption = vi.fn();
-
-    render(
-      <App
-        hasChosen
-        session={sessionFor(snapshotFor('playing'), multiplayerFor({ mode: 'guest' }), {
-          claimAdReward,
-          setAdInterruption,
-        })}
-      />,
-    );
-
-    expect(screen.queryByRole('button', { name: 'Free lootbox' })).toBeNull();
-    expect(document.querySelector('.free-lootbox-panel')).toBeNull();
-    expect(document.querySelector('script[src*="adsbygoogle"]')).toBeNull();
-    expect(claimAdReward).toHaveBeenCalledTimes(0);
-    expect(setAdInterruption).toHaveBeenCalledTimes(0);
-  });
-
-  it('renders the validated HUD donation link while ads are off (AC-2, AC-22)', () => {
-    vi.stubEnv('VITE_SUPPORT_URL', 'https://support.example.test/donate');
-
-    render(<App hasChosen session={sessionFor(snapshotFor('playing'), multiplayerFor())} />);
-
-    const link = screen.getByRole('link', { name: 'Support CubeClicker' });
-    expect(link.getAttribute('href')).toBe('https://support.example.test/donate');
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(link.getAttribute('class')).toBe('hud-support');
-    expect(screen.getAllByRole('link', { name: 'Support CubeClicker' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Free lootbox' })).toBeNull();
-  });
-
-  it('opens the guest gate and routes Sign in through AuthGate.backToLogin (AC-4, AC-8)', async () => {
-    enableFakeAds();
-    const session = sessionFor(snapshotFor('playing'), multiplayerFor({ mode: 'guest' }));
-    const gate = createAuthGate({ session, initiallyClosed: true });
-
-    render(<App gate={gate} session={session} />);
-
-    const toggle = screen.getByRole('button', { name: 'Free lootbox' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    await userEvent.click(toggle);
-    expect(screen.getByRole('button', { name: 'Free lootbox' }).getAttribute('aria-expanded')).toBe(
-      'true',
-    );
-
-    const gateCopy = await screen.findByText('Sign in to claim your free lootbox');
-    expect(gateCopy.textContent).toBe('Sign in to claim your free lootbox');
-    expect(screen.queryByRole('button', { name: 'Watch ad' })).toBeNull();
-    expect(gate.getSnapshot()).toEqual({
-      view: 'closed',
-      pendingEmail: null,
-      menuDefaultView: 'menu',
-    });
-
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-
-    expect(gate.getSnapshot()).toEqual({
-      view: 'menu',
-      pendingEmail: null,
-      menuDefaultView: 'login',
-    });
-    expect(screen.getByRole('heading', { name: 'Welcome back' }).textContent).toBe('Welcome back');
-    // The open state survives the sign-in hand-off (AC-8).
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Daily free lootbox' }).textContent,
-    ).toBe('Daily free lootbox');
-  });
-
-  it('renders the account panel only when the welcome carried adReward (AC-3, AC-15)', async () => {
-    enableFakeAds();
-    const session = sessionFor(
-      snapshotFor('playing'),
-      multiplayerFor({
-        mode: 'account',
-        adReward: AVAILABLE_AD_REWARD,
-        adClaim: { status: 'idle', pending: null, storageWarning: false },
-      }),
-    );
-
-    render(<App hasChosen session={session} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Free lootbox' }));
-
-    expect(
-      (await screen.findByRole('heading', { level: 2, name: 'Daily free lootbox' })).textContent,
-    ).toBe('Daily free lootbox');
-    expect(screen.getByText('Available now').textContent).toBe('Available now');
-    expect(screen.getByRole('button', { name: 'Watch ad' }).hasAttribute('disabled')).toBe(false);
-    expect(screen.getByText('+1 lootbox').textContent).toBe('+1 lootbox');
-    expect(screen.getByText('+1 key').textContent).toBe('+1 key');
-    expect(screen.getByText('+25 coins').textContent).toBe('+25 coins');
-    expect(screen.queryByText('Sign in to claim your free lootbox')).toBeNull();
-  });
-
-  it('renders no account entry when the server detects the flag mismatch (AC-34)', () => {
-    enableFakeAds();
-
-    render(
-      <App
-        hasChosen
-        session={sessionFor(
-          snapshotFor('playing'),
-          multiplayerFor({ mode: 'account', adReward: null }),
-        )}
-      />,
-    );
-
-    expect(screen.queryByRole('button', { name: 'Free lootbox' })).toBeNull();
-    expect(document.querySelector('.free-lootbox-panel')).toBeNull();
-  });
-
-  it('fails an already-open panel closed to the pinned flag state (AC-34)', async () => {
-    enableFakeAds();
-    const { session, setMultiplayer } = mutableSession(
-      snapshotFor('playing'),
-      multiplayerFor({ mode: 'guest' }),
-    );
-
-    render(<App hasChosen session={session} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Free lootbox' }));
-    await screen.findByText('Sign in to claim your free lootbox');
-
-    act(() => {
-      setMultiplayer(multiplayerFor({ mode: 'account', adReward: null }));
-    });
-
-    const copy = await screen.findByText('Ad rewards are unavailable right now');
-    expect(copy.textContent).toBe('Ad rewards are unavailable right now');
-    expect(screen.queryByRole('button', { name: 'Watch ad' })).toBeNull();
-    expect(screen.queryByText('Sign in to claim your free lootbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Free lootbox' })).toBeNull();
-  });
-
-  it('sends the watched-ad claim through the session and freezes play via the provider hook (AC-12, AC-32)', async () => {
-    enableFakeAds();
-    const claimAdReward = vi.fn(() => true);
-    const setAdInterruption = vi.fn();
-    const claimId = '00000000-0000-4000-8000-000000000001';
-    const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue(claimId);
-    const tcf = vi.fn(
-      (command: string, _version: number, callback: (data: unknown, success?: boolean) => void) => {
-        if (command === 'ping') {
-          callback({ gdprApplies: false }, true);
-        }
-      },
-    );
-    const windowWithTcf = window as unknown as { __tcfapi?: unknown };
-    windowWithTcf.__tcfapi = tcf;
-
-    try {
-      const session = sessionFor(
-        snapshotFor('playing'),
-        multiplayerFor({
-          mode: 'account',
-          adReward: AVAILABLE_AD_REWARD,
-          adClaim: { status: 'idle', pending: null, storageWarning: false },
-        }),
-        { claimAdReward, setAdInterruption },
-      );
-      render(<App hasChosen session={session} />);
-
-      await userEvent.click(screen.getByRole('button', { name: 'Free lootbox' }));
-      await screen.findByRole('heading', { level: 2, name: 'Daily free lootbox' });
-      await userEvent.click(screen.getByRole('button', { name: 'Watch ad' }));
-      await screen.findByText('Ad is ready to play.');
-      await userEvent.click(screen.getByRole('button', { name: 'Watch ad' }));
-
-      await waitFor(() => {
-        expect(claimAdReward).toHaveBeenCalledTimes(1);
-      });
-      expect(claimAdReward).toHaveBeenCalledWith(claimId);
-      expect(setAdInterruption.mock.calls).toEqual([[true], [false]]);
-      expect(tcf.mock.calls.map(([command]) => command)).toEqual(['addEventListener', 'ping']);
-    } finally {
-      windowWithTcf.__tcfapi = undefined;
-      uuid.mockRestore();
-    }
-  });
-
-  it('creates the fake provider with the session interruption hook (AC-9, AC-12)', async () => {
-    const setAdInterruption = vi.fn();
-    const config: AdsConfig = {
-      enabled: true,
-      client: ADS_CLIENT,
-      provider: 'fake',
-      supportUrl: null,
-    };
-    const provider = createConfiguredAdProvider(config, { setAdInterruption }, true);
-
-    expect(provider).toBeInstanceOf(FakeAdProvider);
-    expect(await provider.init()).toBe(true);
-
-    const showAds: Array<() => void> = [];
-    const viewed = vi.fn();
-    const done = vi.fn();
-    provider.showRewarded({
-      onRewardAvailable(showAd) {
-        showAds.push(showAd);
-      },
-      onViewed: viewed,
-      onDismissed: () => {},
-      onDone: done,
-      onError: () => {},
-    });
-
-    expect(showAds).toHaveLength(1);
-    const showAd: (() => void) | undefined = showAds[0];
-    if (showAd === undefined) {
-      throw new Error('fake provider did not offer a placement');
-    }
-    showAd();
-
-    expect(viewed).toHaveBeenCalledTimes(1);
-    expect(done).toHaveBeenCalledWith('viewed');
-    expect(setAdInterruption.mock.calls).toEqual([[true], [false]]);
-  });
-
-  it('selects the AdSense adapter only for an enabled adsense config (AC-10)', () => {
-    const adsense: AdsConfig = {
-      enabled: true,
-      client: ADS_CLIENT,
-      provider: 'adsense',
-      supportUrl: null,
-    };
-    expect(createConfiguredAdProvider(adsense, {}, true)).toBeInstanceOf(AdSenseAdProvider);
-
-    const dark: AdsConfig = {
-      enabled: false,
-      client: null,
-      provider: 'adsense',
-      supportUrl: null,
-    };
-    expect(createConfiguredAdProvider(dark, {}, false)).toBeInstanceOf(FakeAdProvider);
   });
 });
