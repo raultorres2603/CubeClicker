@@ -205,5 +205,5 @@ support-link contract and pinned spacing adjustments are untouched; no docs edit
 (T3 owns `frontend-rendering.md`/`glossary.md`), no `status.md`/`tasks.md` edit, no package,
 backend, compose/Docker/deploy change.
 
-Commit: `feat: restyle support link as bottom-centre support button` on
+Commit: `4256a86` — `feat: restyle support link as bottom-centre support button` on
 `feat/donation-button-bottom-center-restyle` (local only, not pushed).
