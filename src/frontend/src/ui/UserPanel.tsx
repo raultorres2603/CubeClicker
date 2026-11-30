@@ -17,6 +17,9 @@ import { GroupIcon } from './icons';
  *   CSS level chip;
  * - `Return to my cube` rendered exactly while the session is spectating (mode
  *   `viewing`), independent of whether the panel is open.
+ * - optional `class="support-link"` anchor rendered after the return command and before an
+ *   open crew list when the build-time `supportUrl` is truthy: one external donations page
+ *   opened in a new tab, no handler, no protocol/state/storage coupling (donation-button T2).
  *
  * Selecting a member closes the panel and hands the player id to the session; the
  * session owns the travel and its authority rules (a second selection mid-flight is
@@ -46,6 +49,7 @@ export function UserPanel({
   spectating,
   onSpectate,
   onReturn,
+  supportUrl = null,
   defaultOpen = false,
 }: {
   welcomed: boolean;
@@ -54,6 +58,7 @@ export function UserPanel({
   spectating: boolean;
   onSpectate: (playerId: string) => void;
   onReturn: () => void;
+  supportUrl?: string | null;
   defaultOpen?: boolean;
 }): ReactElement | null {
   const [open, setOpen] = useState(defaultOpen);
@@ -83,6 +88,17 @@ export function UserPanel({
         <button type="button" onClick={onReturn}>
           Return to my cube
         </button>
+      ) : null}
+      {supportUrl ? (
+        <a
+          className="support-link"
+          href={supportUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Support CubeClicker (opens in a new tab)"
+        >
+          Support CubeClicker
+        </a>
       ) : null}
       {open ? (
         <section className="users-list" aria-label="Users on server">

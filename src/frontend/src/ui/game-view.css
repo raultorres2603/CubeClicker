@@ -265,6 +265,50 @@ main > section {
   filter: brightness(1.08);
 }
 
+/*
+ * Voluntary support link (donation-button T2; AC-2/AC-4/AC-6/AC-7/AC-8). A raised Neon
+ * Forge pill matching `.users-badge`, with a decorative `::before` heart. It declares no
+ * `position`, `inset`, `z-index`, `transition`, `animation` or `transform`, so the shell
+ * layer table and both reduced-motion off-switches are unchanged; `border-box` +
+ * `max-width: 100%` + `white-space: normal` keep the label inside the existing
+ * `.user-panel` width clamp (base `min(20rem, …)`, 8.5rem band at 720 px), where no rule
+ * hides or repositions it.
+ */
+.support-link {
+  box-sizing: border-box;
+  display: inline-block;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--gf-rim);
+  border-radius: 999px;
+  background: var(--gf-surface-raised);
+  color: var(--gf-text);
+  font: inherit;
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.support-link::before {
+  content: '♥';
+  color: var(--gf-amber);
+  pointer-events: none;
+}
+
+.support-link:hover {
+  border-color: var(--gf-rim-strong);
+  color: var(--gf-rim-strong);
+}
+
+.support-link:focus-visible {
+  outline: 2px solid var(--gf-focus);
+  outline-offset: 2px;
+}
+
 .users-count {
   display: inline-flex;
   align-items: center;

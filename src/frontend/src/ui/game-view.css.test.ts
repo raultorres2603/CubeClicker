@@ -678,6 +678,104 @@ describe('crew panel chrome (AC-24, AC-20)', () => {
   });
 });
 
+describe('support link chrome (donation-button AC-2, AC-4, AC-6, AC-7, AC-8)', () => {
+  it('declares the exact raised pill with the 44 px target and wrap safeguards', () => {
+    expect(declarationList(ruleBody('.support-link'))).toEqual([
+      'box-sizing: border-box',
+      'display: inline-block',
+      'max-width: 100%',
+      'min-height: 44px',
+      'padding: 0.5rem 1rem',
+      'border: 1px solid var(--gf-rim)',
+      'border-radius: 999px',
+      'background: var(--gf-surface-raised)',
+      'color: var(--gf-text)',
+      'font: inherit',
+      'font-size: 0.9rem',
+      'letter-spacing: 0.02em',
+      'text-align: center',
+      'text-decoration: none',
+      'white-space: normal',
+      'cursor: pointer',
+    ]);
+
+    const link = declarations(ruleBody('.support-link'));
+    expect(link.get('min-height')).toBe('44px');
+    expect(link.get('box-sizing')).toBe('border-box');
+    expect(link.get('max-width')).toBe('100%');
+    expect(link.get('white-space')).toBe('normal');
+    expect(link.get('text-decoration')).toBe('none');
+  });
+
+  it('renders the decorative heart glyph and the pinned hover/focus states', () => {
+    expect(declarationList(ruleBody('.support-link::before'))).toEqual([
+      "content: '♥'",
+      'color: var(--gf-amber)',
+      'pointer-events: none',
+    ]);
+    expect(declarationList(ruleBody('.support-link:hover'))).toEqual([
+      'border-color: var(--gf-rim-strong)',
+      'color: var(--gf-rim-strong)',
+    ]);
+    expect(declarationList(ruleBody('.support-link:focus-visible'))).toEqual([
+      'outline: 2px solid var(--gf-focus)',
+      'outline-offset: 2px',
+    ]);
+  });
+
+  it('declares no position, layer, motion or transform and no hiding rule at 720 px (AC-4, AC-8)', () => {
+    const supportSelectors = [
+      '.support-link',
+      '.support-link::before',
+      '.support-link:hover',
+      '.support-link:focus-visible',
+    ];
+    expect(
+      rules
+        .map((rule) => rule.selector)
+        .filter((selector) => selector.startsWith('.support-link')),
+    ).toEqual(supportSelectors);
+
+    const banned = /^(?:position|inset|z-index|transition|animation|transform)\s*:/;
+    const offenders: string[] = [];
+    for (const selector of supportSelectors) {
+      for (const declaration of declarationList(ruleBody(selector))) {
+        if (banned.test(declaration)) {
+          offenders.push(`${selector} { ${declaration}; }`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+
+    const mobile = mediaRules('@media (max-width: 720px)');
+    expect(mobile.filter((rule) => rule.selector.includes('.support-link'))).toEqual([]);
+  });
+
+  it('cascades the pill metrics onto real markup', () => {
+    const markup = `
+      <main>
+        <section class="user-panel">
+          <a class="support-link" href="https://donate.example.test/give" target="_blank" rel="noopener noreferrer">Support CubeClicker</a>
+        </section>
+      </main>
+    `;
+
+    withGameStyles(markup, (root) => {
+      const link = root.querySelector('.support-link');
+      if (link === null) throw new Error('support link missing');
+      const style = window.getComputedStyle(link);
+      expect(style.display).toBe('inline-block');
+      expect(style.boxSizing).toBe('border-box');
+      expect(style.maxWidth).toBe('100%');
+      expect(style.minHeight).toBe('44px');
+      expect(style.whiteSpace).toBe('normal');
+      expect(style.textDecoration).toBe('none');
+      expect(style.cursor).toBe('pointer');
+      expect(style.borderRadius).toBe('999px');
+    });
+  });
+});
+
 describe('upgrades chrome (AC-20, AC-28)', () => {
   it('keeps the interactive scroll panel and its balance line', () => {
     expect(declarationList(ruleBody('.upgrades-panel'))).toEqual([
