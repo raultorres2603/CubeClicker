@@ -400,6 +400,7 @@ jobs:
           VITE_CLOUD_DEPLOY: "true"
           VITE_API_URL: ${{ vars.VITE_API_URL }}
           VITE_WS_URL: ${{ vars.VITE_WS_URL }}
+          VITE_DONATION_URL: ${{ vars.VITE_DONATION_URL }}
         run: vercel build --prod
       - name: Deploy Vercel frontend
         id: vercel_deploy
