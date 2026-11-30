@@ -179,6 +179,7 @@ The untracked feature artifact directory (`spec.md`, `plan.md`, `tasks.md`, `sta
 None. T1 deliberately leaves `game-view.css` and its guard untouched (T2) and does not edit
 `docs/features/README.md`/`status.md`/`tasks.md` (orchestrator-owned; T3 owns the docs pass).
 
-Commit: conventional `feat:` commit on `feat/donation-button-bottom-center-restyle`; the commit
-hash is recorded in the Subagent Report (a commit cannot embed its own hash; the header records
-the base commit `dddb976`).
+Commit: `e7f7d93` — `feat: move support link to bottom-centre shell slot` on
+`feat/donation-button-bottom-center-restyle` (local only, not pushed). A commit cannot embed its
+own hash, so the code/tests/log commit is `e7f7d93` and this hash is recorded by the immediate
+`docs:` follow-up commit on the same branch; the header records the base commit `dddb976`.
