@@ -257,7 +257,7 @@ DoD: docs/glossary complete; proposal recorded; smoke still green.
 
 ## T15 — Verify and integrate `[seq]`
 
-- [>] T15 — Verify and integrate
+- [x] T15 — Verify and integrate
 depends_on: T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14
 files_owned: `docs/features/rewarded-ads-monetization/build-log-T15.md`
 AC coverage: all AC-1…AC-34; emphasis AC-27, AC-28, AC-29
