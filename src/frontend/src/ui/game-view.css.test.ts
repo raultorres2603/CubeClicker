@@ -261,6 +261,7 @@ const OS_REDUCED_SELECTOR_PARTS = [
   '.upgrades-panel::after',
   '.upgrade-row',
   '.upgrade-buy',
+  '.support-link',
   '.customization-toggle',
   '.customization-panel',
   '.customization-panel::before',
@@ -311,6 +312,7 @@ const SESSION_REDUCED_SELECTOR_PARTS = [
   "main[data-reduced-motion='true'] .connection-dot",
   "main[data-reduced-motion='true'] .customization-toggle",
   "main[data-reduced-motion='true'] .upgrade-buy",
+  "main[data-reduced-motion='true'] .support-link",
   "main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])",
   "main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])::before",
   "main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])::after",
@@ -678,85 +680,473 @@ describe('crew panel chrome (AC-24, AC-20)', () => {
   });
 });
 
-describe('support link chrome (donation-button AC-2, AC-4, AC-6, AC-7, AC-8)', () => {
-  it('declares the exact raised pill with the 44 px target and wrap safeguards', () => {
-    expect(declarationList(ruleBody('.support-link'))).toEqual([
-      'box-sizing: border-box',
-      'display: inline-block',
-      'max-width: 100%',
-      'min-height: 44px',
-      'padding: 0.5rem 1rem',
-      'border: 1px solid var(--gf-rim)',
-      'border-radius: 999px',
-      'background: var(--gf-surface-raised)',
-      'color: var(--gf-text)',
-      'font: inherit',
-      'font-size: 0.9rem',
-      'letter-spacing: 0.02em',
-      'text-align: center',
-      'text-decoration: none',
-      'white-space: normal',
-      'cursor: pointer',
-    ]);
+describe('support link restyle and clearance (donation-button restyle AC-3, AC-4, AC-5, AC-6, AC-7, AC-8)', () => {
+  /** The 44 px target in rem (16 px root), used by the band arithmetic. */
+  const LINK_MIN_HEIGHT_REM = 44 / 16;
+  /** Conservative rendered announcement height budget pinned by the spec (AC-5). */
+  const ANNOUNCEMENT_HEIGHT_REM = 3;
+  /**
+   * Conservative max-content width bound for the button pinned by the spec/plan
+   * (17 rem = 272 px); used only for the desktop-edge horizontal arithmetic (AC-5, N2).
+   */
+  const BUTTON_MAX_CONTENT_REM = 17;
+
+  function firstCapturedNumber(source: string, pattern: RegExp, label: string): number {
+    const match = source.match(pattern);
+    if (match === null || match[1] === undefined) {
+      throw new Error(`missing ${label} in "${source}"`);
+    }
+    return Number(match[1]);
+  }
+
+  /** Parses the pinned `calc(<n>rem + env(safe-area-inset-bottom, 0px))` bottom offset. */
+  function bottomRem(body: string): number {
+    return firstCapturedNumber(
+      declarations(body).get('bottom') ?? '',
+      /^calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom, 0px\)\)$/,
+      'safe-area bottom offset',
+    );
+  }
+
+  /** Parses the pinned top-preserving `calc(<n>vh - <m>rem)` max-height reduction. */
+  function maxHeightReductionRem(body: string): number {
+    return firstCapturedNumber(
+      declarations(body).get('max-height') ?? '',
+      /^calc\(\d+vh - ([\d.]+)rem\)$/,
+      'max-height reduction',
+    );
+  }
+
+  const desktopRules = mediaRules('@media (min-width: 721px)');
+  const bandRules = mediaRules('@media (min-width: 721px) and (max-width: 1024px)');
+  const phoneRules = mediaRules('@media (max-width: 720px)');
+
+  const BASE_LINK_DECLARATIONS = [
+    'position: absolute',
+    'left: calc(1rem + env(safe-area-inset-left, 0px))',
+    'right: calc(1rem + env(safe-area-inset-right, 0px))',
+    'bottom: calc(1rem + env(safe-area-inset-bottom, 0px))',
+    'z-index: 4',
+    'display: inline-flex',
+    'align-items: center',
+    'justify-content: center',
+    'gap: 0.45rem',
+    'box-sizing: border-box',
+    'width: fit-content',
+    'max-width: calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))',
+    'min-height: 44px',
+    'margin-inline: auto',
+    'padding: 0.55rem 1.15rem',
+    'border: 1px solid var(--gf-rim-warm)',
+    'border-radius: 999px',
+    'background: linear-gradient(180deg, var(--gf-amber), var(--gf-amber-deep))',
+    'box-shadow: 0 0 18px rgba(255, 179, 92, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28)',
+    'color: var(--gf-cta-text)',
+    'font: inherit',
+    'font-size: 0.82rem',
+    'font-weight: 800',
+    'letter-spacing: 0.1em',
+    'text-transform: uppercase',
+    'text-decoration: none',
+    'white-space: nowrap',
+    'cursor: pointer',
+    'transition: filter var(--motion-ui-button-press-ms) ease',
+  ] as const;
+
+  it('declares the exact bottom-centre support-button base rule (AC-3, AC-4)', () => {
+    expect(declarationList(ruleBody('.support-link'))).toEqual([...BASE_LINK_DECLARATIONS]);
 
     const link = declarations(ruleBody('.support-link'));
+    expect(link.get('position')).toBe('absolute');
+    expect(link.get('left')).toBe('calc(1rem + env(safe-area-inset-left, 0px))');
+    expect(link.get('right')).toBe('calc(1rem + env(safe-area-inset-right, 0px))');
+    expect(link.get('bottom')).toBe('calc(1rem + env(safe-area-inset-bottom, 0px))');
+    expect(link.get('z-index')).toBe('4');
+    expect(link.get('width')).toBe('fit-content');
+    expect(link.get('max-width')).toBe(
+      'calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))',
+    );
+    expect(link.get('margin-inline')).toBe('auto');
     expect(link.get('min-height')).toBe('44px');
-    expect(link.get('box-sizing')).toBe('border-box');
-    expect(link.get('max-width')).toBe('100%');
-    expect(link.get('white-space')).toBe('normal');
-    expect(link.get('text-decoration')).toBe('none');
+    expect(link.get('border-radius')).toBe('999px');
+    expect(link.get('background')).toBe('linear-gradient(180deg, var(--gf-amber), var(--gf-amber-deep))');
+    expect(link.get('color')).toBe('var(--gf-cta-text)');
+    expect(link.get('font-size')).toBe('0.82rem');
+    expect(link.get('font-weight')).toBe('800');
+    expect(link.get('letter-spacing')).toBe('0.1em');
+    expect(link.get('text-transform')).toBe('uppercase');
+    expect(link.get('white-space')).toBe('nowrap');
+    expect(link.get('transition')).toBe('filter var(--motion-ui-button-press-ms) ease');
   });
 
-  it('renders the decorative heart glyph and the pinned hover/focus states', () => {
+  it('renders the heart badge and the pinned hover, active and focus states (AC-4, AC-6)', () => {
     expect(declarationList(ruleBody('.support-link::before'))).toEqual([
       "content: '♥'",
-      'color: var(--gf-amber)',
+      'display: inline-flex',
+      'align-items: center',
+      'justify-content: center',
+      'flex: none',
+      'width: 1.35rem',
+      'height: 1.35rem',
+      'border-radius: 50%',
+      'background: rgba(26, 18, 6, 0.16)',
+      'color: var(--gf-cta-text)',
+      'font-size: 0.85rem',
+      'line-height: 1',
       'pointer-events: none',
     ]);
     expect(declarationList(ruleBody('.support-link:hover'))).toEqual([
-      'border-color: var(--gf-rim-strong)',
-      'color: var(--gf-rim-strong)',
+      'filter: brightness(1.08)',
+      'box-shadow: 0 0 24px rgba(255, 179, 92, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.34)',
     ]);
+    expect(declarationList(ruleBody('.support-link:active'))).toEqual(['filter: brightness(0.94)']);
     expect(declarationList(ruleBody('.support-link:focus-visible'))).toEqual([
       'outline: 2px solid var(--gf-focus)',
       'outline-offset: 2px',
     ]);
   });
 
-  it('declares no position, layer, motion or transform and no hiding rule at 720 px (AC-4, AC-8)', () => {
-    const supportSelectors = [
-      '.support-link',
-      '.support-link::before',
-      '.support-link:hover',
-      '.support-link:focus-visible',
-    ];
-    expect(
-      rules
-        .map((rule) => rule.selector)
-        .filter((selector) => selector.startsWith('.support-link')),
-    ).toEqual(supportSelectors);
+  it('places the button at layer 4 between the panels and the upper overlays (AC-3)', () => {
+    const linkZ = Number(declarations(ruleBody('.support-link')).get('z-index'));
+    const panelZ = Number(
+      declarations(
+        ruleBody(
+          '.hud-panel, .upgrades-panel, .customization-panel, .activity-feed, .leaderboard, .user-panel .users-list, .connection-banner, .phase-announcement, .user-panel, .game-runtime-status, .game-runtime-error, main > section',
+        ),
+      ).get('z-index'),
+    );
+    const bannerZ = Number(declarations(ruleBody('.level-complete')).get('z-index'));
+    const revealZ = Number(
+      declarations(ruleBody(".customization-panel[data-reveal-active='true']")).get('z-index'),
+    );
+    const toggleZ = Number(declarations(ruleBody('.customization-toggle')).get('z-index'));
+    const authZ = Number(
+      declarations(findRule(appRules, '.auth-menu, .auth-forms').body).get('z-index'),
+    );
 
-    const banned = /^(?:position|inset|z-index|transition|animation|transform)\s*:/;
-    const offenders: string[] = [];
-    for (const selector of supportSelectors) {
-      for (const declaration of declarationList(ruleBody(selector))) {
-        if (banned.test(declaration)) {
-          offenders.push(`${selector} { ${declaration}; }`);
+    // 4 > 3 (panels), 4 < 5/20/21/100 (banner, reveal, toggle, auth), derived from the file.
+    expect(linkZ).toBe(4);
+    expect(panelZ).toBe(3);
+    expect(linkZ).toBeGreaterThan(panelZ);
+    expect(bannerZ).toBe(5);
+    expect(linkZ).toBeLessThan(bannerZ);
+    expect(revealZ).toBe(20);
+    expect(linkZ).toBeLessThan(revealZ);
+    expect(toggleZ).toBe(21);
+    expect(linkZ).toBeLessThan(toggleZ);
+    expect(authZ).toBe(100);
+    expect(linkZ).toBeLessThan(authZ);
+  });
+
+  it('never overrides the base position, horizontal insets or layer in another rule (AC-3)', () => {
+    const overrides: string[] = [];
+    for (const rule of allCssRules) {
+      if (rule.selector === '.support-link' || !rule.selector.includes('.support-link')) {
+        continue;
+      }
+      for (const declaration of declarationList(rule.body)) {
+        if (/^(?:position|left|right|z-index)\s*:/.test(declaration)) {
+          overrides.push(`${rule.selector} { ${declaration}; }`);
         }
       }
     }
-    expect(offenders).toEqual([]);
-
-    const mobile = mediaRules('@media (max-width: 720px)');
-    expect(mobile.filter((rule) => rule.selector.includes('.support-link'))).toEqual([]);
+    expect(overrides).toEqual([]);
   });
 
-  it('cascades the pill metrics onto real markup', () => {
+  it('declares no animation or transform on the link or its badge (AC-8)', () => {
+    // Membership rules legitimately set `animation: none`; the link's own rules must not animate.
+    const offenders = allCssRules
+      .filter(
+        (rule) =>
+          rule.selector.includes('.support-link') &&
+          !rule.selector.includes('data-reduced-motion') &&
+          rule.selector !== OS_REDUCED_SELECTOR,
+      )
+      .flatMap((rule) =>
+        declarationList(rule.body)
+          .filter((declaration) => /^(?:animation|transform)\s*:/.test(declaration))
+          .map((declaration) => `${rule.selector} { ${declaration}; }`),
+      );
+    expect(offenders).toEqual([]);
+    expect(ruleBody('.support-link')).not.toMatch(/(?:^|;)\s*(?:animation|transform)\s*:/);
+    expect(ruleBody('.support-link::before')).not.toMatch(/(?:^|;)\s*animation\s*:/);
+  });
+
+  it('lifts the announcement above the link inside the single 721px block (AC-5a)', () => {
+    expect(rules.filter((rule) => rule.selector === '@media (min-width: 721px)')).toHaveLength(1);
+    expect(
+      declarationList(
+        findRule(desktopRules, "main[data-support-link='true'] .phase-announcement").body,
+      ),
+    ).toEqual(['bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px))']);
+  });
+
+  it('pins the four exact clearance-band rules in exactly one band block (AC-5b)', () => {
+    expect(
+      rules.filter((rule) => rule.selector === '@media (min-width: 721px) and (max-width: 1024px)'),
+    ).toHaveLength(1);
+    expect(bandRules.map((rule) => rule.selector)).toEqual([
+      "main[data-support-link='true'] .support-link",
+      "main[data-support-link='true'] .phase-announcement",
+      "main[data-support-link='true'] .upgrades-panel",
+      "main[data-support-link='true'] .customization-panel:not([data-reveal-active='true'])",
+    ]);
+    expect(declarationList(bandRules[0]!.body)).toEqual([
+      'bottom: calc(5rem + env(safe-area-inset-bottom, 0px))',
+    ]);
+    expect(declarationList(bandRules[1]!.body)).toEqual([
+      'bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px))',
+    ]);
+    expect(declarationList(bandRules[2]!.body)).toEqual([
+      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
+      'max-height: calc(60vh - 7.5rem)',
+    ]);
+    expect(declarationList(bandRules[3]!.body)).toEqual([
+      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
+      'max-height: calc(60vh - 4.5rem)',
+    ]);
+  });
+
+  it('writes the band after the 721px block and keeps the reveal spotlight out of it (AC-5b)', () => {
+    const desktopIndex = cssSource.indexOf('@media (min-width: 721px) {');
+    const bandIndex = cssSource.indexOf('@media (min-width: 721px) and (max-width: 1024px) {');
+    expect(desktopIndex).toBeGreaterThan(-1);
+    expect(bandIndex).toBeGreaterThan(desktopIndex);
+
+    // The only reveal-state mention is the hangar lift's `:not(...)`: no reveal-state rule
+    // exists in the band, so the 721px centred spotlight stays the accepted overlay.
+    const revealParts = bandRules
+      .flatMap((rule) => selectorParts(rule.selector))
+      .filter((part) => part.includes('data-reveal-active'));
+    expect(revealParts).toEqual([
+      "main[data-support-link='true'] .customization-panel:not([data-reveal-active='true'])",
+    ]);
+    expect(
+      bandRules.some((rule) =>
+        selectorParts(rule.selector).some(
+          (part) => part.endsWith("[data-reveal-active='true']") && !part.includes(':not('),
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  it('pins the phone link override and the three lifted panel rules (AC-5c, AC-7)', () => {
+    expect(declarationList(findRule(phoneRules, '.support-link').body)).toEqual([
+      'bottom: calc(5rem + env(safe-area-inset-bottom, 0px))',
+    ]);
+    expect(
+      declarationList(findRule(phoneRules, "main[data-support-link='true'] .upgrades-panel").body),
+    ).toEqual([
+      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
+      'max-height: calc(35vh - 3.5rem)',
+    ]);
+    expect(
+      declarationList(findRule(phoneRules, "main[data-support-link='true'] .customization-panel").body),
+    ).toEqual([
+      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
+      'max-height: calc(45vh - 3.5rem)',
+    ]);
+    expect(
+      declarationList(
+        findRule(
+          phoneRules,
+          "main[data-support-link='true'] .customization-panel[data-reveal-active='true']",
+        ).body,
+      ),
+    ).toEqual([
+      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
+      'max-height: calc(60vh - 3.5rem)',
+    ]);
+    // The accepted customization-open upgrades hide is kept, r2 F6.
+    expect(
+      declarationList(findRule(phoneRules, "main[data-customization-open='true'] .upgrades-panel").body),
+    ).toEqual(['display: none']);
+  });
+
+  it('never hides the link in any band, at the marker or on the phone (AC-7)', () => {
+    const linkRules = allCssRules.filter(
+      (rule) =>
+        rule.selector.includes('.support-link') ||
+        rule.selector.includes("main[data-support-link='true']"),
+    );
+    const hidden = linkRules
+      .filter((rule) => declarations(rule.body).get('display') === 'none')
+      .map((rule) => rule.selector);
+    expect(hidden).toEqual([]);
+
+    const phoneDisplayDeclarations = phoneRules
+      .filter((rule) => rule.selector.includes('.support-link'))
+      .flatMap((rule) =>
+        declarationList(rule.body).filter((declaration) => /^display\s*:/.test(declaration)),
+      );
+    expect(phoneDisplayDeclarations).toEqual([]);
+  });
+
+  it('is a member of both reduced-motion off-switch lists (AC-8)', () => {
+    const osSelectors = mediaRules('@media (prefers-reduced-motion: reduce)').flatMap((rule) =>
+      selectorParts(rule.selector),
+    );
+    expect(osSelectors).toContain('.support-link');
+    expect(selectorParts(SESSION_REDUCED_SELECTOR)).toContain(
+      "main[data-reduced-motion='true'] .support-link",
+    );
+    expect(
+      declarationList(
+        findRule(mediaRules('@media (prefers-reduced-motion: reduce)'), OS_REDUCED_SELECTOR).body,
+      ),
+    ).toEqual(['animation: none', 'transition: none']);
+    expect(declarationList(findRule(rules, SESSION_REDUCED_SELECTOR).body)).toEqual([
+      'animation: none',
+      'transition: none',
+    ]);
+  });
+
+  it('derives the three-band clearance arithmetic from the parsed declarations (AC-5)', () => {
+    const link = declarations(ruleBody('.support-link'));
+    const linkBottom = bottomRem(ruleBody('.support-link'));
+    const linkHeight = Number.parseInt(link.get('min-height') ?? '', 10) / 16;
+    expect(linkBottom).toBe(1);
+    expect(linkHeight).toBe(LINK_MIN_HEIGHT_REM);
+    expect(linkHeight).toBe(2.75);
+
+    // Desktop: toggle-free bottom band; the announcement clears the link by 0.75 rem.
+    const desktopAnnouncement = bottomRem(
+      findRule(desktopRules, "main[data-support-link='true'] .phase-announcement").body,
+    );
+    expect(desktopAnnouncement).toBe(4.5);
+    expect(desktopAnnouncement - (linkBottom + linkHeight)).toBe(0.75);
+
+    // Clearance band: link above the always-visible 44 px hangar toggle.
+    const bandLink = bottomRem(
+      findRule(bandRules, "main[data-support-link='true'] .support-link").body,
+    );
+    const bandAnnouncement = bottomRem(
+      findRule(bandRules, "main[data-support-link='true'] .phase-announcement").body,
+    );
+    const bandUpgrades = findRule(bandRules, "main[data-support-link='true'] .upgrades-panel");
+    const bandHangar = findRule(
+      bandRules,
+      "main[data-support-link='true'] .customization-panel:not([data-reveal-active='true'])",
+    );
+    const toggleBottom = firstCapturedNumber(
+      declarations(findRule(appRules, '.customization-toggle').body).get('bottom') ?? '',
+      /^calc\(([\d.]+)rem/,
+      'toggle bottom',
+    );
+    const toggleHeight =
+      Number.parseInt(declarations(ruleBody('.customization-toggle')).get('min-height') ?? '', 10) / 16;
+    expect(toggleBottom).toBe(1);
+    expect(toggleHeight).toBe(2.75);
+    expect(bandLink).toBe(5);
+    expect(bandLink - (toggleBottom + toggleHeight)).toBe(1.25);
+    expect(bandAnnouncement).toBe(1.5);
+    expect(bandLink - (bandAnnouncement + ANNOUNCEMENT_HEIGHT_REM)).toBe(0.5);
+    expect(bottomRem(bandUpgrades.body)).toBe(8.5);
+    expect(bottomRem(bandHangar.body)).toBe(8.5);
+    expect(bottomRem(bandUpgrades.body) - (bandLink + linkHeight)).toBe(0.75);
+
+    // Top-edge preservation: each panel lift equals its max-height reduction.
+    const upgradesBaseBottom = bottomRem(findRule(appRules, '.upgrades-panel').body);
+    const hangarBaseBottom = bottomRem(findRule(appRules, '.customization-panel').body);
+    expect(upgradesBaseBottom).toBe(1);
+    expect(hangarBaseBottom).toBe(4);
+    expect(bottomRem(bandUpgrades.body) - upgradesBaseBottom).toBe(
+      maxHeightReductionRem(bandUpgrades.body),
+    );
+    expect(bottomRem(bandUpgrades.body) - upgradesBaseBottom).toBe(7.5);
+    expect(bottomRem(bandHangar.body) - hangarBaseBottom).toBe(
+      maxHeightReductionRem(bandHangar.body),
+    );
+    expect(bottomRem(bandHangar.body) - hangarBaseBottom).toBe(4.5);
+
+    // Phone: the shared accepted 5rem base lifts to 8.5rem; the 3.5rem reduction preserves tops.
+    const phoneBaseBottom = bottomRem(findRule(phoneRules, '.upgrades-panel').body);
+    const phoneLink = bottomRem(findRule(phoneRules, '.support-link').body);
+    const phoneAnnouncement = bottomRem(findRule(appRules, '.phase-announcement').body);
+    const phoneUpgrades = findRule(phoneRules, "main[data-support-link='true'] .upgrades-panel");
+    const phoneHangar = findRule(phoneRules, "main[data-support-link='true'] .customization-panel");
+    const phoneReveal = findRule(
+      phoneRules,
+      "main[data-support-link='true'] .customization-panel[data-reveal-active='true']",
+    );
+    expect(phoneBaseBottom).toBe(5);
+    expect(phoneAnnouncement).toBe(1.5);
+    expect(phoneLink - (phoneAnnouncement + ANNOUNCEMENT_HEIGHT_REM)).toBe(0.5);
+    expect(bottomRem(phoneUpgrades.body) - (phoneLink + linkHeight)).toBe(0.75);
+    expect(bottomRem(phoneUpgrades.body) - phoneBaseBottom).toBe(
+      maxHeightReductionRem(phoneUpgrades.body),
+    );
+    expect(bottomRem(phoneUpgrades.body) - phoneBaseBottom).toBe(3.5);
+    expect(bottomRem(phoneHangar.body) - phoneBaseBottom).toBe(
+      maxHeightReductionRem(phoneHangar.body),
+    );
+    expect(bottomRem(phoneReveal.body) - phoneBaseBottom).toBe(
+      maxHeightReductionRem(phoneReveal.body),
+    );
+  });
+
+  it('keeps the 17 rem button clear of the corner panels at the 1024/1025 px edge (AC-5a, N2)', () => {
+    const bandBounds = firstCapturedNumber(
+      findRule(rules, '@media (min-width: 721px) and (max-width: 1024px)').selector,
+      /min-width: (\d+)px/,
+      'band min-width',
+    );
+    expect(bandBounds).toBe(721);
+    const bandMaxWidth = firstCapturedNumber(
+      findRule(rules, '@media (min-width: 721px) and (max-width: 1024px)').selector,
+      /and \(max-width: (\d+)px\)/,
+      'band max-width',
+    );
+    expect(bandMaxWidth).toBe(1024);
+
+    const panel = declarations(findRule(appRules, '.upgrades-panel').body);
+    const panelWidthPx =
+      firstCapturedNumber(
+        declarations(ruleBody('.upgrades-panel')).get('max-width') ?? '',
+        /^min\((\d+)rem,/,
+        'panel max-width',
+      ) * 16;
+    const insetPx = firstCapturedNumber(panel.get('right') ?? '', /^calc\((\d+)rem/, 'panel inset') * 16;
+    expect(panelWidthPx).toBe(352);
+    expect(insetPx).toBe(16);
+
+    // The 17 rem conservative rendered width assumption from the spec/plan (N2).
+    const buttonWidthPx = BUTTON_MAX_CONTENT_REM * 16;
+    expect(buttonWidthPx).toBe(272);
+
+    for (const viewport of [1024, 1025]) {
+      const centeredLeft = viewport / 2 - buttonWidthPx / 2;
+      const centeredRight = viewport / 2 + buttonWidthPx / 2;
+      const upgradesLeft = viewport - insetPx - panelWidthPx;
+      const hangarRight = insetPx + panelWidthPx;
+      expect(upgradesLeft - centeredRight).toBeGreaterThanOrEqual(8);
+      expect(centeredLeft - hangarRight).toBeGreaterThanOrEqual(8);
+    }
+
+    // Exact identity at the pinned edges.
+    expect(1024 / 2 + buttonWidthPx / 2).toBe(648);
+    expect(1024 - insetPx - panelWidthPx).toBe(656);
+    expect(insetPx + panelWidthPx).toBe(368);
+    expect(1024 / 2 - buttonWidthPx / 2).toBe(376);
+    expect(1025 / 2 + buttonWidthPx / 2).toBe(648.5);
+    expect(1025 - insetPx - panelWidthPx).toBe(657);
+    expect(657 - 648.5).toBeGreaterThanOrEqual(8);
+
+    // Above the band (1025 px) the corner panels return to their accepted bases.
+    expect(1025).toBeGreaterThan(bandMaxWidth);
+    expect(declarations(findRule(appRules, '.upgrades-panel').body).get('bottom')).toBe(
+      'calc(1rem + env(safe-area-inset-bottom, 0px))',
+    );
+    expect(declarations(findRule(appRules, '.customization-panel').body).get('bottom')).toBe(
+      'calc(4rem + env(safe-area-inset-bottom, 0px))',
+    );
+  });
+
+  it('cascades the base support-button metrics onto the real anchor markup (AC-3, AC-4, AC-6)', () => {
     const markup = `
-      <main>
-        <section class="user-panel">
-          <a class="support-link" href="https://donate.example.test/give" target="_blank" rel="noopener noreferrer">Support CubeClicker</a>
-        </section>
+      <main data-support-link="true">
+        <a class="support-link" href="https://donate.example.test/give" target="_blank" rel="noopener noreferrer" aria-label="Support CubeClicker (opens in a new tab)">Support CubeClicker</a>
+        <div class="phase-announcement" role="status" aria-live="polite"></div>
       </main>
     `;
 
@@ -764,14 +1154,32 @@ describe('support link chrome (donation-button AC-2, AC-4, AC-6, AC-7, AC-8)', (
       const link = root.querySelector('.support-link');
       if (link === null) throw new Error('support link missing');
       const style = window.getComputedStyle(link);
-      expect(style.display).toBe('inline-block');
-      expect(style.boxSizing).toBe('border-box');
-      expect(style.maxWidth).toBe('100%');
+      expect(style.position).toBe('absolute');
+      expect(style.zIndex).toBe('4');
       expect(style.minHeight).toBe('44px');
-      expect(style.whiteSpace).toBe('normal');
+      expect(style.display).toBe('inline-flex');
+      expect(style.borderRadius).toBe('999px');
+      expect(style.boxSizing).toBe('border-box');
+      expect(style.whiteSpace).toBe('nowrap');
+      expect(style.textTransform).toBe('uppercase');
       expect(style.textDecoration).toBe('none');
       expect(style.cursor).toBe('pointer');
-      expect(style.borderRadius).toBe('999px');
+    });
+  });
+
+  it('disables the filter transition under the session reduced-motion marker (AC-8)', () => {
+    const markup = `
+      <main data-reduced-motion="true" data-support-link="true">
+        <a class="support-link" href="https://donate.example.test/give" target="_blank" rel="noopener noreferrer">Support CubeClicker</a>
+      </main>
+    `;
+
+    withGameStyles(markup, (root) => {
+      const link = root.querySelector('.support-link');
+      if (link === null) throw new Error('support link missing');
+      const style = window.getComputedStyle(link);
+      expect(style.transitionDuration).toBe('0s');
+      expect(style.animationName).toBe('none');
     });
   });
 });
@@ -2313,7 +2721,7 @@ describe('reduced motion (AC-14, AC-27, AC-31)', () => {
       ),
     ).toEqual([0, 3, 0]);
     expect(selectorSpecificity('.customization-tabpanel')).toEqual([0, 1, 0]);
-    expect(selectorSpecificity(SESSION_REDUCED_SELECTOR_PARTS[8] ?? '')).toEqual([0, 3, 1]);
+    expect(selectorSpecificity(SESSION_REDUCED_SELECTOR_PARTS[9] ?? '')).toEqual([0, 3, 1]);
 
     // A bare `.customization-panel` (0,1,0) loses to the (0,2,0) boot: the scoped selector is
     // the fix, not the accepted bare one.
