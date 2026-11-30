@@ -1826,6 +1826,455 @@ describe('EconomySnapshot revisions', () => {
   });
 });
 
+const AD_NOW = 1_700_000_000_000;
+const AD_DAY_MS = 86_400_000;
+const AD_GRANT = { lootboxes: 1, keys: 1, coins: 25 } as const;
+
+describe('InMemoryEconomyRepository ad claims', () => {
+  function claim(
+    repo: InMemoryEconomyRepository,
+    claimId: string,
+    nowMs: number,
+  ): ReturnType<InMemoryEconomyRepository['claimAdReward']> {
+    return repo.claimAdReward(FIXED_USER, claimId, AD_GRANT, AD_DAY_MS, nowMs);
+  }
+
+  it('grants +1 lootbox, +1 key and +25 coins once and bumps the revision', async () => {
+    const repo = new InMemoryEconomyRepository();
+    expect(await repo.findAdRewardState(FIXED_USER)).toEqual({ lastClaimedAtMs: null });
+
+    expect(await claim(repo, 'claim-a', AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await repo.findAdRewardState(FIXED_USER)).toEqual({ lastClaimedAtMs: AD_NOW });
+    expect(await repo.findEconomySnapshot(FIXED_USER)).toEqual({
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      revision: 1,
+    });
+    expect(await repo.findCustomizationByUserId(FIXED_USER)).toEqual({
+      lootboxes: 1,
+      keys: 1,
+      parts: {},
+      appearance: {},
+    });
+  });
+
+  it('adds the grant onto existing economy and inventory totals', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await repo.credit(FIXED_USER, {
+      coins: 10,
+      clicks: 3,
+      facesDestroyed: 2,
+      cubesDestroyed: 1,
+    });
+    await repo.grantCustomization(FIXED_USER, { lootboxes: 2, keys: 4 });
+
+    expect(await claim(repo, 'claim-a', AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 35, clicks: 3, facesDestroyed: 2, cubesDestroyed: 1 },
+      customization: { lootboxes: 3, keys: 5, parts: {}, appearance: {} },
+      revision: 2,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await repo.findEconomySnapshot(FIXED_USER)).toEqual({
+      economy: { coins: 35, clicks: 3, facesDestroyed: 2, cubesDestroyed: 1 },
+      revision: 2,
+    });
+  });
+
+  it('replays only the latest claim id without a second grant or revision bump', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await claim(repo, 'claim-a', AD_NOW);
+
+    expect(await claim(repo, 'claim-a', AD_NOW + 5_000)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await repo.findEconomySnapshot(FIXED_USER)).toEqual({
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      revision: 1,
+    });
+    expect(await repo.findAdRewardState(FIXED_USER)).toEqual({ lastClaimedAtMs: AD_NOW });
+  });
+
+  it('keeps replaying the latest claim id after the cooldown window passes', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await claim(repo, 'claim-a', AD_NOW);
+
+    expect(await claim(repo, 'claim-a', AD_NOW + 2 * AD_DAY_MS)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+  });
+
+  it('rejects an older claim id once a later claim is the latest (after-later-claim)', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await claim(repo, 'claim-a', AD_NOW);
+
+    const second = AD_NOW + AD_DAY_MS;
+    expect(await claim(repo, 'claim-b', second)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 50, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 2, keys: 2, parts: {}, appearance: {} },
+      revision: 2,
+      lastClaimedAtMs: second,
+    });
+    expect(await claim(repo, 'claim-a', second + 1_000)).toEqual({
+      kind: 'cooldown',
+      nextAvailableAtMs: second + AD_DAY_MS,
+    });
+    expect(await claim(repo, 'claim-b', second + 1_000)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 50, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 2, keys: 2, parts: {}, appearance: {} },
+      revision: 2,
+      lastClaimedAtMs: second,
+    });
+    expect(await repo.findEconomySnapshot(FIXED_USER)).toEqual({
+      economy: { coins: 50, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      revision: 2,
+    });
+  });
+
+  it('rejects the last millisecond before 24 h and accepts exactly at the boundary', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await claim(repo, 'claim-a', AD_NOW);
+
+    expect(await claim(repo, 'claim-b', AD_NOW + AD_DAY_MS - 1)).toEqual({
+      kind: 'cooldown',
+      nextAvailableAtMs: AD_NOW + AD_DAY_MS,
+    });
+    expect(await repo.findAdRewardState(FIXED_USER)).toEqual({ lastClaimedAtMs: AD_NOW });
+
+    expect(await claim(repo, 'claim-b', AD_NOW + AD_DAY_MS)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 50, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 2, keys: 2, parts: {}, appearance: {} },
+      revision: 2,
+      lastClaimedAtMs: AD_NOW + AD_DAY_MS,
+    });
+  });
+
+  it('writes nothing on a cooldown rejection (no partial write)', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await repo.credit(FIXED_USER, { coins: 7.5, clicks: 2 });
+    await repo.grantCustomization(FIXED_USER, { lootboxes: 1, keys: 1 });
+    await claim(repo, 'claim-a', AD_NOW);
+    const beforeEconomy = await repo.findEconomySnapshot(FIXED_USER);
+    const beforeCustomization = await repo.findCustomizationByUserId(FIXED_USER);
+    const beforeAdReward = await repo.findAdRewardState(FIXED_USER);
+
+    expect(await claim(repo, 'claim-b', AD_NOW + AD_DAY_MS - 1)).toEqual({
+      kind: 'cooldown',
+      nextAvailableAtMs: AD_NOW + AD_DAY_MS,
+    });
+
+    expect(await repo.findEconomySnapshot(FIXED_USER)).toEqual(beforeEconomy);
+    expect(await repo.findCustomizationByUserId(FIXED_USER)).toEqual(beforeCustomization);
+    expect(await repo.findAdRewardState(FIXED_USER)).toEqual(beforeAdReward);
+  });
+
+  it('two concurrent different-claim attempts produce exactly one grant and one cooldown', async () => {
+    const repo = new InMemoryEconomyRepository();
+    const results = await Promise.all([
+      claim(repo, 'claim-a', AD_NOW),
+      claim(repo, 'claim-b', AD_NOW),
+    ]);
+
+    expect(results[0]).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(results[1]).toEqual({ kind: 'cooldown', nextAvailableAtMs: AD_NOW + AD_DAY_MS });
+    expect(await repo.findEconomySnapshot(FIXED_USER)).toEqual({
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      revision: 1,
+    });
+    expect(await repo.findCustomizationByUserId(FIXED_USER)).toEqual({
+      lootboxes: 1,
+      keys: 1,
+      parts: {},
+      appearance: {},
+    });
+    expect(await claim(repo, 'claim-a', AD_NOW + 1)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await claim(repo, 'claim-b', AD_NOW + 2)).toEqual({
+      kind: 'cooldown',
+      nextAvailableAtMs: AD_NOW + AD_DAY_MS,
+    });
+  });
+
+  it('keeps the ad claim state across unrelated economy and customization writes', async () => {
+    const repo = new InMemoryEconomyRepository();
+    await claim(repo, 'claim-a', AD_NOW);
+
+    await repo.credit(FIXED_USER, { coins: 1, clicks: 1 });
+    await repo.grantCustomization(FIXED_USER, { lootboxes: 1 });
+    await repo.setSlotAppearance(FIXED_USER, 'hull', 'hull-dart-chrome');
+    await repo.touchLastSeen(FIXED_USER, AD_NOW + 100);
+
+    expect(await claim(repo, 'claim-a', AD_NOW + 200)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 26, clicks: 1, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: {
+        lootboxes: 2,
+        keys: 1,
+        parts: {},
+        appearance: { hull: 'hull-dart-chrome' },
+      },
+      revision: 2,
+      lastClaimedAtMs: AD_NOW,
+    });
+  });
+});
+
+describe('PgEconomyRepository ad claims', () => {
+  function makeDb(handler: (text: string, values?: unknown[]) => unknown): EconomyDb & {
+    calls: Array<{ text: string; values?: unknown[] }>;
+  } {
+    const calls: Array<{ text: string; values?: unknown[] }> = [];
+    const db = {
+      calls,
+      async query(text: string, values?: unknown[]) {
+        calls.push({ text, values });
+        const result = handler(text, values);
+        if (result instanceof Error) throw result;
+        return result as { rows: Array<Record<string, unknown>>; rowCount?: number | null };
+      },
+    };
+    return db;
+  }
+
+  const ACTIVE_ROW: Record<string, unknown> = {
+    coins: '25.00',
+    clicks: '0',
+    faces_destroyed: '0',
+    cubes_destroyed: '0',
+    lootboxes: 1,
+    keys: 1,
+    parts: {},
+    appearance: {},
+    economy_revision: '1',
+    last_ad_reward_at: new Date(AD_NOW),
+    last_ad_claim_id: 'claim-a',
+  };
+
+  it('findAdRewardState reads last_ad_reward_at by parameterized user id', async () => {
+    const db = makeDb(() => ({ rows: [{ last_ad_reward_at: new Date(AD_NOW) }], rowCount: 1 }));
+    const repo = new PgEconomyRepository(db);
+    expect(await repo.findAdRewardState(FIXED_USER)).toEqual({ lastClaimedAtMs: AD_NOW });
+    expect(db.calls).toHaveLength(1);
+    expect(db.calls[0].text).toBe(
+      'SELECT last_ad_reward_at FROM user_economy WHERE user_id = $1',
+    );
+    expect(db.calls[0].values).toEqual([FIXED_USER]);
+  });
+
+  it('findAdRewardState returns null for an absent row and for a null column', async () => {
+    const missing = makeDb(() => ({ rows: [], rowCount: 0 }));
+    expect(await new PgEconomyRepository(missing).findAdRewardState(FIXED_USER)).toEqual({
+      lastClaimedAtMs: null,
+    });
+    const nullColumn = makeDb(() => ({
+      rows: [{ last_ad_reward_at: null }],
+      rowCount: 1,
+    }));
+    expect(await new PgEconomyRepository(nullColumn).findAdRewardState(FIXED_USER)).toEqual({
+      lastClaimedAtMs: null,
+    });
+  });
+
+  it('grants through one conditional upsert with parameterized values', async () => {
+    const db = makeDb((text) =>
+      text.startsWith('INSERT')
+        ? { rows: [{ ...ACTIVE_ROW, last_ad_claim_id: 'claim-a' }], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const repo = new PgEconomyRepository(db);
+    expect(await repo.claimAdReward(FIXED_USER, 'claim-a', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(db.calls).toHaveLength(2);
+    expect(db.calls[0].text).toContain('SELECT coins, clicks, faces_destroyed, cubes_destroyed');
+    expect(db.calls[0].text).toContain('last_ad_reward_at, last_ad_claim_id');
+    expect(db.calls[0].values).toEqual([FIXED_USER]);
+
+    const grant = db.calls[1];
+    expect(grant.text).toContain(
+      'INSERT INTO user_economy\n   (user_id, coins, lootboxes, keys, last_ad_reward_at, last_ad_claim_id, economy_revision)',
+    );
+    expect(grant.text).toContain('VALUES ($1, $2, $3, $4, to_timestamp($5 / 1000.0), $6, 1)');
+    expect(grant.text).toContain('ON CONFLICT (user_id) DO UPDATE SET');
+    expect(grant.text).toContain('coins = user_economy.coins + EXCLUDED.coins');
+    expect(grant.text).toContain('lootboxes = user_economy.lootboxes + EXCLUDED.lootboxes');
+    expect(grant.text).toContain('keys = user_economy.keys + EXCLUDED.keys');
+    expect(grant.text).toContain('last_ad_reward_at = EXCLUDED.last_ad_reward_at');
+    expect(grant.text).toContain('last_ad_claim_id = EXCLUDED.last_ad_claim_id');
+    expect(grant.text).toContain('economy_revision = user_economy.economy_revision + 1');
+    expect(grant.text).toContain('WHERE user_economy.last_ad_claim_id IS DISTINCT FROM $6');
+    expect(grant.text).toContain("($7::bigint * interval '1 millisecond')");
+    expect(grant.values).toEqual([FIXED_USER, 25, 1, 1, AD_NOW, 'claim-a', AD_DAY_MS]);
+  });
+
+  it('replays the latest claim id from a single read without writing', async () => {
+    const row = {
+      ...ACTIVE_ROW,
+      lootboxes: 2,
+      parts: '{"hull-dart-chrome":1}',
+      economy_revision: '4',
+    };
+    const db = makeDb(() => ({ rows: [row], rowCount: 1 }));
+    const repo = new PgEconomyRepository(db);
+    expect(await repo.claimAdReward(FIXED_USER, 'claim-a', AD_GRANT, AD_DAY_MS, AD_NOW + 1)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: {
+        lootboxes: 2,
+        keys: 1,
+        parts: { 'hull-dart-chrome': 1 },
+        appearance: {},
+      },
+      revision: 4,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(db.calls).toHaveLength(1);
+    expect(db.calls.some((call) => call.text.startsWith('INSERT'))).toBe(false);
+  });
+
+  it('returns the cooldown from a single read without writing', async () => {
+    const db = makeDb(() => ({
+      rows: [
+        {
+          ...ACTIVE_ROW,
+          last_ad_reward_at: new Date(AD_NOW - 1),
+          last_ad_claim_id: 'claim-not-mine',
+        },
+      ],
+      rowCount: 1,
+    }));
+    const repo = new PgEconomyRepository(db);
+    expect(await repo.claimAdReward(FIXED_USER, 'claim-b', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'cooldown',
+      nextAvailableAtMs: AD_NOW - 1 + AD_DAY_MS,
+    });
+    expect(db.calls).toHaveLength(1);
+    expect(db.calls.some((call) => call.text.startsWith('INSERT'))).toBe(false);
+  });
+
+  it('re-reads and classifies a cooldown when the upsert returns no row', async () => {
+    const db = makeDb((text) => {
+      if (text.startsWith('INSERT')) return { rows: [], rowCount: 0 };
+      if (db.calls.filter((call) => call.text.startsWith('SELECT')).length === 1) {
+        return {
+          rows: [{ ...ACTIVE_ROW, last_ad_reward_at: new Date(AD_NOW - AD_DAY_MS - 1) }],
+          rowCount: 1,
+        };
+      }
+      return {
+        rows: [
+          {
+            ...ACTIVE_ROW,
+            economy_revision: '2',
+            parts: {},
+            last_ad_claim_id: 'winning-claim',
+          },
+        ],
+        rowCount: 1,
+      };
+    });
+    const repo = new PgEconomyRepository(db);
+    expect(await repo.claimAdReward(FIXED_USER, 'losing-claim', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'cooldown',
+      nextAvailableAtMs: AD_NOW + AD_DAY_MS,
+    });
+    expect(db.calls).toHaveLength(3);
+    expect(db.calls[2].text).toContain('FROM user_economy WHERE user_id = $1');
+    expect(db.calls.filter((call) => call.text.startsWith('INSERT'))).toHaveLength(1);
+  });
+
+  it('re-reads and replays the same claim id when a twin upsert won', async () => {
+    const db = makeDb((text) => {
+      if (text.startsWith('INSERT')) return { rows: [], rowCount: 0 };
+      if (db.calls.filter((call) => call.text.startsWith('SELECT')).length === 1) {
+        return { rows: [], rowCount: 0 };
+      }
+      return {
+        rows: [{ ...ACTIVE_ROW, economy_revision: '6', last_ad_claim_id: 'claim-a' }],
+        rowCount: 1,
+      };
+    });
+    const repo = new PgEconomyRepository(db);
+    expect(await repo.claimAdReward(FIXED_USER, 'claim-a', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 6,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(db.calls).toHaveLength(3);
+    expect(db.calls.filter((call) => call.text.startsWith('INSERT'))).toHaveLength(1);
+  });
+
+  it('throws when the upsert returns no row and the re-read is still grant-eligible', async () => {
+    const db = makeDb(() => ({ rows: [], rowCount: 0 }));
+    const repo = new PgEconomyRepository(db);
+    await expect(
+      repo.claimAdReward(FIXED_USER, 'claim-a', AD_GRANT, AD_DAY_MS, AD_NOW),
+    ).rejects.toThrow('ad claim upsert returned no row and the state is neither a replay nor a cooldown');
+    expect(db.calls).toHaveLength(3);
+    expect(db.calls.filter((call) => call.text.startsWith('INSERT'))).toHaveLength(1);
+  });
+
+  it('propagates a database error from the upsert without a second write', async () => {
+    const error = new Error('connection lost');
+    const db = makeDb((text) => {
+      if (text.startsWith('INSERT')) return error;
+      return { rows: [], rowCount: 0 };
+    });
+    const repo = new PgEconomyRepository(db);
+    await expect(
+      repo.claimAdReward(FIXED_USER, 'claim-a', AD_GRANT, AD_DAY_MS, AD_NOW),
+    ).rejects.toBe(error);
+    expect(db.calls).toHaveLength(2);
+    expect(db.calls.filter((call) => call.text.startsWith('INSERT'))).toHaveLength(1);
+  });
+});
+
 type ContainerRuntime = 'podman' | 'docker';
 
 function detectContainerRuntime(): ContainerRuntime | null {
@@ -2104,5 +2553,253 @@ dbDescribe('PgEconomyRepository customization against PostgreSQL', () => {
       parts: {},
       appearance: { hull: 'hull-gold' },
     });
+  });
+});
+
+dbDescribe('PgEconomyRepository ad claims against PostgreSQL', () => {
+  const FRESH_USER = '30000000-0000-4000-8000-000000000001';
+  const EXISTING_USER = '30000000-0000-4000-8000-000000000002';
+  const BOUNDARY_USER = '30000000-0000-4000-8000-000000000003';
+  const RACE_USER = '30000000-0000-4000-8000-000000000004';
+
+  interface StoredAdClaim {
+    coins: number;
+    clicks: number;
+    lootboxes: number;
+    keys: number;
+    economy_revision: number;
+    last_ad_reward_at_ms: string | null;
+    last_ad_claim_id: string | null;
+  }
+
+  let client: Client;
+  let db: EconomyDb;
+  let repo: PgEconomyRepository;
+  let stopContainer: () => void;
+
+  beforeAll(async () => {
+    const database = startPostgres(containerRuntime as ContainerRuntime);
+    stopContainer = database.stop;
+    client = await waitForPostgres(database.connectionString);
+    await client.query(
+      `CREATE TABLE user_economy (
+         user_id UUID PRIMARY KEY,
+         coins NUMERIC(18,2) NOT NULL DEFAULT 0,
+         clicks BIGINT NOT NULL DEFAULT 0,
+         faces_destroyed BIGINT NOT NULL DEFAULT 0,
+         cubes_destroyed BIGINT NOT NULL DEFAULT 0,
+         economy_revision BIGINT NOT NULL DEFAULT 0,
+         lootboxes INT NOT NULL DEFAULT 0,
+         keys INT NOT NULL DEFAULT 0,
+         parts JSONB NOT NULL DEFAULT '{}'::jsonb,
+         appearance JSONB NOT NULL DEFAULT '{}'::jsonb,
+         customization_version INT NOT NULL DEFAULT 2,
+         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+         last_ad_reward_at TIMESTAMPTZ,
+         last_ad_claim_id TEXT
+       )`,
+    );
+    db = {
+      async query(text, values) {
+        const result = await client.query(text, values);
+        return {
+          rows: result.rows as Array<Record<string, unknown>>,
+          rowCount: result.rowCount,
+        };
+      },
+    };
+    repo = new PgEconomyRepository(db);
+  }, 120_000);
+
+  afterAll(async () => {
+    await client?.end().catch(() => undefined);
+    stopContainer?.();
+  });
+
+  async function storedClaim(userId: string): Promise<StoredAdClaim> {
+    const result = await client.query(
+      `SELECT coins::float8 AS coins, clicks::int AS clicks, lootboxes, keys,
+              economy_revision::int AS economy_revision,
+              (EXTRACT(EPOCH FROM last_ad_reward_at) * 1000)::bigint::text AS last_ad_reward_at_ms,
+              last_ad_claim_id
+       FROM user_economy WHERE user_id = $1`,
+      [userId],
+    );
+    return result.rows[0] as StoredAdClaim;
+  }
+
+  it('grants once, records the server timestamp and survives a restart', async () => {
+    expect(await repo.findAdRewardState(FRESH_USER)).toEqual({ lastClaimedAtMs: null });
+    expect(await repo.claimAdReward(FRESH_USER, 'fresh-a', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await repo.findAdRewardState(FRESH_USER)).toEqual({ lastClaimedAtMs: AD_NOW });
+    expect(await storedClaim(FRESH_USER)).toEqual({
+      coins: 25,
+      clicks: 0,
+      lootboxes: 1,
+      keys: 1,
+      economy_revision: 1,
+      last_ad_reward_at_ms: String(AD_NOW),
+      last_ad_claim_id: 'fresh-a',
+    });
+
+    // A fresh repository instance over the same database behaves like a process restart:
+    // the persisted latest claim id is still replayable and nothing increments again.
+    const restarted = new PgEconomyRepository(db);
+    expect(
+      await restarted.claimAdReward(FRESH_USER, 'fresh-a', AD_GRANT, AD_DAY_MS, AD_NOW + 1_000),
+    ).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await storedClaim(FRESH_USER)).toEqual({
+      coins: 25,
+      clicks: 0,
+      lootboxes: 1,
+      keys: 1,
+      economy_revision: 1,
+      last_ad_reward_at_ms: String(AD_NOW),
+      last_ad_claim_id: 'fresh-a',
+    });
+  });
+
+  it('adds the grant onto persisted totals in one atomic write', async () => {
+    await client.query(
+      `INSERT INTO user_economy (user_id, coins, clicks, lootboxes, keys, economy_revision)
+       VALUES ($1, 10.5, 3, 2, 4, 5)`,
+      [EXISTING_USER],
+    );
+    expect(await repo.claimAdReward(EXISTING_USER, 'existing-a', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 35.5, clicks: 3, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 3, keys: 5, parts: {}, appearance: {} },
+      revision: 6,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(await storedClaim(EXISTING_USER)).toEqual({
+      coins: 35.5,
+      clicks: 3,
+      lootboxes: 3,
+      keys: 5,
+      economy_revision: 6,
+      last_ad_reward_at_ms: String(AD_NOW),
+      last_ad_claim_id: 'existing-a',
+    });
+  });
+
+  it('enforces the 24 h boundary and writes nothing on the rejected attempt', async () => {
+    expect(await repo.claimAdReward(BOUNDARY_USER, 'boundary-a', AD_GRANT, AD_DAY_MS, AD_NOW)).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(
+      await repo.claimAdReward(
+        BOUNDARY_USER,
+        'boundary-b',
+        AD_GRANT,
+        AD_DAY_MS,
+        AD_NOW + AD_DAY_MS - 1,
+      ),
+    ).toEqual({ kind: 'cooldown', nextAvailableAtMs: AD_NOW + AD_DAY_MS });
+    expect(await storedClaim(BOUNDARY_USER)).toEqual({
+      coins: 25,
+      clicks: 0,
+      lootboxes: 1,
+      keys: 1,
+      economy_revision: 1,
+      last_ad_reward_at_ms: String(AD_NOW),
+      last_ad_claim_id: 'boundary-a',
+    });
+
+    expect(
+      await repo.claimAdReward(BOUNDARY_USER, 'boundary-b', AD_GRANT, AD_DAY_MS, AD_NOW + AD_DAY_MS),
+    ).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 50, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 2, keys: 2, parts: {}, appearance: {} },
+      revision: 2,
+      lastClaimedAtMs: AD_NOW + AD_DAY_MS,
+    });
+    expect(await storedClaim(BOUNDARY_USER)).toEqual({
+      coins: 50,
+      clicks: 0,
+      lootboxes: 2,
+      keys: 2,
+      economy_revision: 2,
+      last_ad_reward_at_ms: String(AD_NOW + AD_DAY_MS),
+      last_ad_claim_id: 'boundary-b',
+    });
+
+    // The older id is no longer replayable once a later claim is the latest.
+    expect(
+      await repo.claimAdReward(
+        BOUNDARY_USER,
+        'boundary-a',
+        AD_GRANT,
+        AD_DAY_MS,
+        AD_NOW + AD_DAY_MS + 1,
+      ),
+    ).toEqual({ kind: 'cooldown', nextAvailableAtMs: AD_NOW + 2 * AD_DAY_MS });
+  });
+
+  it('two concurrent different-claim attempts produce exactly one grant and one cooldown', async () => {
+    const results = await Promise.all([
+      repo.claimAdReward(RACE_USER, 'race-a', AD_GRANT, AD_DAY_MS, AD_NOW),
+      repo.claimAdReward(RACE_USER, 'race-b', AD_GRANT, AD_DAY_MS, AD_NOW),
+    ]);
+    const successes = results.filter((result) => result.kind === 'success');
+    const cooldowns = results.filter((result) => result.kind === 'cooldown');
+    expect(successes).toHaveLength(1);
+    expect(cooldowns).toHaveLength(1);
+    expect(successes[0]).toEqual({
+      kind: 'success',
+      replayed: false,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(cooldowns[0]).toEqual({ kind: 'cooldown', nextAvailableAtMs: AD_NOW + AD_DAY_MS });
+    const stored = await storedClaim(RACE_USER);
+    expect(stored.coins).toBe(25);
+    expect(stored.clicks).toBe(0);
+    expect(stored.lootboxes).toBe(1);
+    expect(stored.keys).toBe(1);
+    expect(stored.economy_revision).toBe(1);
+    expect(stored.last_ad_reward_at_ms).toBe(String(AD_NOW));
+
+    // Exactly one of the two ids is the persisted latest claim: replaying it grants
+    // nothing more, and the other id is refused while the cooldown runs.
+    const winnerId = stored.last_ad_claim_id;
+    const loserId = winnerId === 'race-a' ? 'race-b' : 'race-a';
+    expect(
+      await repo.claimAdReward(RACE_USER, winnerId ?? '', AD_GRANT, AD_DAY_MS, AD_NOW + 1),
+    ).toEqual({
+      kind: 'success',
+      replayed: true,
+      economy: { coins: 25, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 },
+      customization: { lootboxes: 1, keys: 1, parts: {}, appearance: {} },
+      revision: 1,
+      lastClaimedAtMs: AD_NOW,
+    });
+    expect(
+      await repo.claimAdReward(RACE_USER, loserId, AD_GRANT, AD_DAY_MS, AD_NOW + 2),
+    ).toEqual({ kind: 'cooldown', nextAvailableAtMs: AD_NOW + AD_DAY_MS });
   });
 });

@@ -120,6 +120,7 @@ describe('runMigrateCli --list', () => {
       '005_spaceship_customization.sql',
       '006_granular_spaceship_parts.sql',
       '007_economy_revision.sql',
+      '008_rewarded_ads.sql',
     ]);
     expect(createClient).not.toHaveBeenCalled();
   });

@@ -9,6 +9,8 @@ import {
   FINISH_CATALOG,
   FORM_CATALOG,
   LOOTABLE_ROW_COUNT,
+  LOOTABLE_PARTS,
+  LOOT_WEIGHT,
   PART_CATALOG_V3,
   PART_CATALOG_VERSION,
   SLOT_CATALOG_V3,
@@ -18,6 +20,7 @@ import {
   catalogForSlotForm,
   computeCatalogRowsHash,
   defaultPartForSlotV3,
+  deriveLootOdds,
   isValidPartIdV3,
   isValidSlotIdV3,
   normalizeAppearanceV3,
@@ -331,6 +334,74 @@ describe('catalog constants', () => {
         GENERATED_FORMS.flatMap(() => EXPECTED_FINISHES.map((finish) => finish.id)),
       );
     }
+  });
+});
+
+describe('derived loot odds (AC-5)', () => {
+  it('pins LOOT_WEIGHT and the 1,340 lootable rows', () => {
+    expect(LOOT_WEIGHT).toEqual({ standard: 0, rare: 3, epic: 1 });
+    expect(LOOTABLE_PARTS).toHaveLength(1340);
+    expect(LOOTABLE_PARTS).toEqual(PART_CATALOG_V3.filter((part) => part.rarity !== 'standard'));
+    expect(LOOTABLE_PARTS[0]!.id).toBe('hull-obsidian');
+    expect(LOOTABLE_PARTS[1339]!.id).toBe('shot-kite-solar');
+  });
+
+  it('derives the 75 / 25 aggregate, the per-part chances and the counts', () => {
+    expect(deriveLootOdds()).toEqual({
+      totalWeight: 2680,
+      lootableCount: 1340,
+      rareCount: 670,
+      epicCount: 670,
+      standardCount: 11,
+      rarePercent: 75,
+      epicPercent: 25,
+      rarePartPercent: 0.11194029850746269,
+      epicPartPercent: 0.0373134328358209,
+    });
+  });
+
+  it('recomputes every value from the catalog weights instead of hard-coding them', () => {
+    let totalWeight = 0;
+    let rareCount = 0;
+    let epicCount = 0;
+    let standardCount = 0;
+    for (const part of PART_CATALOG_V3) {
+      const weight = LOOT_WEIGHT[part.rarity];
+      totalWeight += weight;
+      if (part.rarity === 'rare') {
+        rareCount += 1;
+      } else if (part.rarity === 'epic') {
+        epicCount += 1;
+      } else {
+        standardCount += 1;
+      }
+    }
+    expect({ totalWeight, rareCount, epicCount, standardCount }).toEqual({
+      totalWeight: 2680,
+      rareCount: 670,
+      epicCount: 670,
+      standardCount: 11,
+    });
+
+    const odds = deriveLootOdds();
+    expect(odds.totalWeight).toBe(totalWeight);
+    expect(odds.rareCount).toBe(rareCount);
+    expect(odds.epicCount).toBe(epicCount);
+    expect(odds.standardCount).toBe(standardCount);
+    expect(odds.rarePercent).toBe((rareCount * LOOT_WEIGHT.rare * 100) / totalWeight);
+    expect(odds.epicPercent).toBe((epicCount * LOOT_WEIGHT.epic * 100) / totalWeight);
+    expect(odds.rarePartPercent).toBe((LOOT_WEIGHT.rare / totalWeight) * 100);
+    expect(odds.epicPartPercent).toBe((LOOT_WEIGHT.epic / totalWeight) * 100);
+  });
+
+  it('formats to the pinned disclosure percentages without changing the draw', () => {
+    const odds = deriveLootOdds();
+    expect(odds.rarePercent.toFixed(0)).toBe('75');
+    expect(odds.epicPercent.toFixed(0)).toBe('25');
+    expect(odds.rarePartPercent.toFixed(4)).toBe('0.1119');
+    expect(odds.epicPartPercent.toFixed(4)).toBe('0.0373');
+    expect(selectLootPartV3(() => 0)).toBe('hull-obsidian');
+    expect(selectLootPartV3(() => 0.999999)).toBe('shot-kite-solar');
   });
 });
 

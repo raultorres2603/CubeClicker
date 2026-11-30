@@ -99,6 +99,7 @@ const SHARED_FRAME_SELECTORS = [
   '.hud-panel',
   '.upgrades-panel',
   '.customization-panel',
+  '.free-lootbox-panel',
   '.activity-feed',
   '.leaderboard',
   '.user-panel .users-list',
@@ -592,7 +593,8 @@ describe('responsive fit and reduced motion (AC-31)', () => {
       '.user-panel > button,',
       '.connection-banner button,',
       '.customization-equip,',
-      '.customization-unequip {',
+      '.customization-unequip,',
+      '.free-lootbox-toggle {',
     ]) {
       expect(block).toContain(selector);
     }
@@ -684,6 +686,67 @@ describe('responsive fit and reduced motion (AC-31)', () => {
     for (const property of ['transform', 'translate', 'rotate', 'scale', 'animation']) {
       expect(panel.has(property)).toBe(false);
     }
+  });
+});
+
+describe('free-lootbox chrome (AC-4, AC-5, AC-30)', () => {
+  it('places the toggle bottom-centre as a 44px glass control', () => {
+    const toggle = declarations(ruleBody('.free-lootbox-toggle'));
+    expect(toggle.get('position')).toBe('absolute');
+    expect(toggle.get('bottom')).toBe('calc(1rem + env(safe-area-inset-bottom, 0px))');
+    expect(toggle.get('left')).toBe('0');
+    expect(toggle.get('right')).toBe('0');
+    expect(toggle.get('margin-inline')).toBe('auto');
+    expect(toggle.get('width')).toBe('max-content');
+    expect(toggle.get('min-height')).toBe('44px');
+    expect(toggle.get('border')).toBe('1px solid var(--gf-rim)');
+    expect(toggle.get('border-radius')).toBe('var(--gf-radius-control)');
+    expect(toggle.get('z-index')).toBe('22');
+  });
+
+  it('places the non-modal panel above the toggle with a 70vh scroll cap', () => {
+    const panel = declarations(ruleBody('.free-lootbox-panel'));
+    expect(panel.get('position')).toBe('absolute');
+    expect(panel.get('top')).toBe('auto');
+    expect(panel.get('bottom')).toBe('calc(4.5rem + env(safe-area-inset-bottom, 0px))');
+    expect(panel.get('left')).toBe('0');
+    expect(panel.get('right')).toBe('0');
+    expect(panel.get('margin-inline')).toBe('auto');
+    expect(panel.get('width')).toBe('min(26rem, calc(100vw - 2rem))');
+    expect(panel.get('max-height')).toBe('min(70vh, 36rem)');
+    expect(panel.get('overflow-y')).toBe('auto');
+    expect(panel.get('pointer-events')).toBe('auto');
+    expect(panel.get('z-index')).toBe('22');
+  });
+
+  it('keeps the reward disclosure a bounded 14rem list with 44px controls', () => {
+    const list = declarations(ruleBody('.free-lootbox-reward-list'));
+    expect(list.get('max-height')).toBe('14rem');
+    expect(list.get('overflow-y')).toBe('auto');
+    expect(list.get('list-style')).toBe('none');
+    expect(list.get('margin')).toBe('0');
+    expect(list.get('padding')).toBe('0');
+
+    const controls = declarations(ruleBody('.free-lootbox-close, .free-lootbox-secondary'));
+    expect(controls.get('min-width')).toBe('44px');
+    expect(controls.get('min-height')).toBe('44px');
+    expect(controls.get('border-radius')).toBe('var(--gf-radius-control)');
+  });
+
+  it('disables the panel transitions under the session reduced-motion marker', () => {
+    const reduced = declarations(
+      ruleBody(
+        ".free-lootbox-panel[data-reduced-motion='true'], .free-lootbox-panel[data-reduced-motion='true'] button, .free-lootbox-panel[data-reduced-motion='true'] a",
+      ),
+    );
+    expect([...reduced.keys()]).toEqual(['transition', 'animation']);
+    expect(reduced.get('transition')).toBe('none');
+    expect(reduced.get('animation')).toBe('none');
+  });
+
+  it('never brings back an importance flag or an external asset for the disclosure', () => {
+    expect(css).not.toContain('!important');
+    expect(css).not.toContain('url(http');
   });
 });
 

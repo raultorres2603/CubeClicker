@@ -349,6 +349,8 @@ describe('schema contract tables', () => {
           'customization_version',
           'last_seen_at',
           'updated_at',
+          'last_ad_reward_at',
+          'last_ad_claim_id',
         ],
       },
       {
@@ -442,7 +444,7 @@ describe('schema contract versus schema.sql', () => {
   });
 });
 
-describe('schema contract versus migrations 001-007', () => {
+describe('schema contract versus migrations 001-008', () => {
   it('covers every migration table and column in both directions', () => {
     expect([...MIGRATION_SHAPE.tables.keys()].sort()).toEqual(
       [...CONTRACT_SHAPE.tables.keys()].sort(),
@@ -492,6 +494,8 @@ describe('schema contract pinned attributes', () => {
           'customization_version',
           'last_seen_at',
           'updated_at',
+          'last_ad_reward_at',
+          'last_ad_claim_id',
         ],
         schema_migrations: ['applied_at'],
       }),
@@ -673,6 +677,22 @@ describe('schema contract pinned attributes', () => {
         },
         last_seen_at: timestampNow(),
         updated_at: timestampNow(),
+        last_ad_reward_at: {
+          type: 'timestamptz',
+          nullable: true,
+          defaultValue: null,
+          primaryKey: false,
+          unique: false,
+          references: null,
+        },
+        last_ad_claim_id: {
+          type: 'text',
+          nullable: true,
+          defaultValue: null,
+          primaryKey: false,
+          unique: false,
+          references: null,
+        },
       },
       schema_migrations: {
         applied_at: timestampNow(),

@@ -23,6 +23,7 @@ const DEFAULT_CONFIG = {
   missedPongsLimit: 2,
   maxMessageBytes: 1024,
   maxConnections: 200,
+  adRewardEnabled: false,
 };
 
 describe('pinned constants', () => {
@@ -60,6 +61,7 @@ describe('loadGameConfig defaults', () => {
       missedPongsLimit: 2,
       maxMessageBytes: 1024,
       maxConnections: 200,
+      adRewardEnabled: false,
     });
   });
 });
@@ -124,5 +126,53 @@ describe('RECONNECT_GRACE_MS', () => {
     expect(() =>
       loadGameConfig({ MAX_USERS_PER_SERVER: '99', RECONNECT_GRACE_MS: 'abc' }),
     ).toThrowError('MAX_USERS_PER_SERVER must be an integer between 2 and 24; received "99"');
+  });
+});
+
+describe('AD_REWARD_ENABLED', () => {
+  it('defaults to false when the variable is missing', () => {
+    expect(loadGameConfig({}).adRewardEnabled).toBe(false);
+  });
+
+  it('reads the empty string as false (dashboard-safe default)', () => {
+    expect(loadGameConfig({ AD_REWARD_ENABLED: '' }).adRewardEnabled).toBe(false);
+  });
+
+  it("accepts 'true' and '1' as true", () => {
+    expect(loadGameConfig({ AD_REWARD_ENABLED: 'true' }).adRewardEnabled).toBe(true);
+    expect(loadGameConfig({ AD_REWARD_ENABLED: '1' }).adRewardEnabled).toBe(true);
+  });
+
+  it("accepts 'false' and '0' as false", () => {
+    expect(loadGameConfig({ AD_REWARD_ENABLED: 'false' }).adRewardEnabled).toBe(false);
+    expect(loadGameConfig({ AD_REWARD_ENABLED: '0' }).adRewardEnabled).toBe(false);
+  });
+
+  it('rejects every non-empty value outside true|false|1|0, naming the variable', () => {
+    expect(() => loadGameConfig({ AD_REWARD_ENABLED: 'yes' })).toThrowError(
+      'AD_REWARD_ENABLED must be one of true, false, 1 or 0; received "yes"',
+    );
+    expect(() => loadGameConfig({ AD_REWARD_ENABLED: 'TRUE' })).toThrowError(
+      'AD_REWARD_ENABLED must be one of true, false, 1 or 0; received "TRUE"',
+    );
+    expect(() => loadGameConfig({ AD_REWARD_ENABLED: '2' })).toThrowError(
+      'AD_REWARD_ENABLED must be one of true, false, 1 or 0; received "2"',
+    );
+    expect(() => loadGameConfig({ AD_REWARD_ENABLED: ' true ' })).toThrowError(
+      'AD_REWARD_ENABLED must be one of true, false, 1 or 0; received " true "',
+    );
+  });
+
+  it('keeps the other pinned values while the flag is enabled', () => {
+    expect(loadGameConfig({ AD_REWARD_ENABLED: 'true', MAX_USERS_PER_SERVER: '12' })).toEqual({
+      maxUsersPerServer: 12,
+      reconnectGraceMs: 30_000,
+      clickRateLimitPerSecond: 30,
+      heartbeatIntervalMs: 30_000,
+      missedPongsLimit: 2,
+      maxMessageBytes: 1024,
+      maxConnections: 200,
+      adRewardEnabled: true,
+    });
   });
 });

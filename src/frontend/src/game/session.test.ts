@@ -11,9 +11,15 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  AD_PENDING_CLAIM_TTL_MS,
+  pendingClaimStorageKey,
+  type AdClaimState,
+  type AdClaimStorage,
+} from '../ads/pending-claim';
+import {
   ACTIVITY_EXPIRY_TICK_MS,
 } from '../multiplayer/activity-lifetime';
-import { leaderboardUpdateMessage, type ActivityEvent, type ClientMessage, type LeaderboardSnapshot, type MemberState, type Position, type ServerMessage } from '../multiplayer/protocol';
+import { leaderboardUpdateMessage, type ActivityEvent, type AdRewardState, type ClientMessage, type ErrorCode, type Identity, type LeaderboardSnapshot, type MemberState, type Position, type ServerMessage } from '../multiplayer/protocol';
 import { pickHoverTarget, pickMiniCube } from '../render/picking';
 import type { QualityTier } from '../render/quality';
 import { createSceneView, type SceneView, type SceneWorld } from '../render/scene';
@@ -41,6 +47,7 @@ import {
   type GameSession,
   type MotionSource,
   type OnlineGameSession,
+  type OnlineSource,
   type OrientationSource,
   type PageLifecycleSource,
   type RendererAdapter,
@@ -842,7 +849,9 @@ interface FakeTransport {
   emitStatus(status: TransportStatus): void;
 }
 
-function createFakeTransport(options: { throwOnSend?: boolean } = {}): FakeTransport {
+function createFakeTransport(
+  options: { throwOnSend?: boolean; onSend?: (message: ClientMessage) => void } = {},
+): FakeTransport {
   const messageHandlers = new Set<(message: ServerMessage) => void>();
   const statusHandlers = new Set<(status: TransportStatus) => void>();
   const sent: ClientMessage[] = [];
@@ -874,6 +883,7 @@ function createFakeTransport(options: { throwOnSend?: boolean } = {}): FakeTrans
       },
       send(message) {
         sent.push(message);
+        options.onSend?.(message);
         if (options.throwOnSend === true) {
           // A socket in CLOSING/CLOSED throws from `WebSocket.send` (AC-7 fake-socket case).
           throw new Error('socket is closing');
@@ -959,6 +969,7 @@ function welcomeMessage(options: {
   upgrades?: UpgradeState;
   customization?: { lootboxes: number; keys: number; parts: Record<string, number>; appearance: Record<string, string> };
   identity?: WelcomeMessage['identity'];
+  adReward?: AdRewardState;
 } = {}): WelcomeMessage {
   const playerId = options.playerId ?? 'p1';
   const name = options.name ?? 'Player 1';
@@ -986,6 +997,7 @@ function welcomeMessage(options: {
     ...(options.economy === undefined ? {} : { economy: options.economy }),
     ...(options.upgrades === undefined ? {} : { upgrades: options.upgrades }),
     ...(options.customization === undefined ? {} : { customization: options.customization }),
+    ...(options.adReward === undefined ? {} : { adReward: options.adReward }),
   };
 }
 
@@ -1003,6 +1015,8 @@ function worldEnteredMessage(options: {
   economy?: { coins: number; clicks: number; facesDestroyed: number; cubesDestroyed: number };
   upgrades?: UpgradeState;
   customization?: { lootboxes: number; keys: number; parts: Record<string, number>; appearance: Record<string, string> };
+  identity?: Identity;
+  adReward?: AdRewardState;
 } = {}): WorldEnteredMessage {
   const position = options.position ?? { x: 0, y: 24 };
   const levelIndex = options.levelIndex ?? 1;
@@ -1021,12 +1035,13 @@ function worldEnteredMessage(options: {
       options.roster ?? [
         member({ playerId: 'p1', name: 'Player 1', position, levelIndex, gridSize, styleId }),
       ],
-    identity: { kind: 'guest', playerId: 'p1' },
+    identity: options.identity ?? { kind: 'guest', playerId: 'p1' },
     ...(options.activity === undefined ? {} : { activity: options.activity }),
     ...(options.leaderboard === undefined ? {} : { leaderboard: options.leaderboard }),
     ...(options.economy === undefined ? {} : { economy: options.economy }),
     ...(options.upgrades === undefined ? {} : { upgrades: options.upgrades }),
     ...(options.customization === undefined ? {} : { customization: options.customization }),
+    ...(options.adReward === undefined ? {} : { adReward: options.adReward }),
   };
 }
 
@@ -1070,6 +1085,79 @@ function createOnlineSession(
     transport: wire.transport,
     ...(engine === undefined ? {} : { engine }),
   });
+}
+
+/** Map-backed pending-claim storage double; `failWrites` exercises the memory fallback. */
+class FakeAdStorage implements AdClaimStorage {
+  readonly items = new Map<string, string>();
+  readonly writes: Array<[string, string]> = [];
+  failWrites = false;
+  onWrite: (() => void) | null = null;
+
+  getItem(key: string): string | null {
+    return this.items.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    if (this.failWrites) {
+      throw new Error('quota exceeded');
+    }
+    this.items.set(key, value);
+    this.writes.push([key, value]);
+    this.onWrite?.();
+  }
+
+  removeItem(key: string): void {
+    this.items.delete(key);
+  }
+}
+
+interface FakeOnlineSource {
+  source: OnlineSource;
+  emit(): void;
+  subscribeCount(): number;
+  unsubscribeCount(): number;
+}
+
+function createFakeOnlineSource(): FakeOnlineSource {
+  const callbacks = new Set<() => void>();
+  let subscribes = 0;
+  let unsubscribes = 0;
+  return {
+    source: {
+      subscribe(cb) {
+        subscribes += 1;
+        callbacks.add(cb);
+        return () => {
+          unsubscribes += 1;
+          callbacks.delete(cb);
+        };
+      },
+    },
+    emit() {
+      for (const cb of [...callbacks]) {
+        cb();
+      }
+    },
+    subscribeCount: () => subscribes,
+    unsubscribeCount: () => unsubscribes,
+  };
+}
+
+/** The account identity every rewarded-ad fixture joins with. */
+const ACCOUNT_IDENTITY: Identity = {
+  kind: 'account',
+  accountId: 'acct-1',
+  username: 'Player 1',
+};
+
+/** A server `adReward` state; callers pass the case's claim and server timestamps. */
+function adRewardState(
+  lastClaimedAt: string | null,
+  nextAvailableAt: string | null,
+  serverTime: string,
+): AdRewardState {
+  return { lastClaimedAt, nextAvailableAt, serverTime };
 }
 
 beforeEach(() => {
@@ -5215,6 +5303,665 @@ describe('multiplayer economy adoption (AC-6, AC-11, AC-16, AC-18)', () => {
       cubesDestroyed: 1,
       coins: 5,
     });
+  });
+});
+
+describe('rewarded ad claim lifecycle (AC-12, AC-15, AC-19, AC-32, AC-33)', () => {
+  const NOW = 1_790_000_000_000;
+  const CLAIM_KEY = pendingClaimStorageKey('acct-1');
+  const OPEN: AdRewardState = adRewardState(null, null, '2026-11-30T12:00:00.000Z');
+  const CLAIMED: AdRewardState = adRewardState(
+    '2026-11-30T12:00:00.000Z',
+    '2026-12-01T12:00:00.000Z',
+    '2026-11-30T12:00:05.000Z',
+  );
+  const GRANT = { lootboxes: 1, keys: 1, coins: 25 };
+
+  const openSessions: OnlineGameSession[] = [];
+
+  afterEach(() => {
+    for (const session of openSessions.splice(0)) {
+      session.dispose();
+    }
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  interface AdHarness {
+    fake: FakeEnv;
+    wire: FakeTransport;
+    storage: FakeAdStorage;
+    online: FakeOnlineSource;
+    now: { value: number };
+    session: OnlineGameSession;
+    trace: string[];
+  }
+
+  function createAdHarness(
+    options: {
+      storage?: FakeAdStorage;
+      now?: number;
+      engine?: GameEngine;
+      throwOnSend?: boolean;
+      onlineSource?: boolean;
+      trace?: string[];
+    } = {},
+  ): AdHarness {
+    const fake = createFakeEnv();
+    const storage = options.storage ?? new FakeAdStorage();
+    const trace = options.trace ?? [];
+    storage.onWrite = () => {
+      trace.push('persist');
+    };
+    const wire = createFakeTransport({
+      ...(options.throwOnSend === undefined ? {} : { throwOnSend: options.throwOnSend }),
+      onSend: () => {
+        trace.push('send');
+      },
+    });
+    const online = createFakeOnlineSource();
+    const now = { value: options.now ?? NOW };
+    const session = createGameSession({
+      env: fake.env,
+      transport: wire.transport,
+      storage,
+      now: () => now.value,
+      ...(options.onlineSource === false ? {} : { onlineSource: online.source }),
+      ...(options.engine === undefined ? {} : { engine: options.engine }),
+    });
+    openSessions.push(session);
+    session.attach(fake.canvas.surface);
+    wire.emitStatus('connected');
+    return { fake, wire, storage, online, now, session, trace };
+  }
+
+  /** The account welcome that opens the send gate and carries the server ad state. */
+  function joinAccount(harness: AdHarness, adReward: AdRewardState = OPEN): void {
+    harness.wire.emit(welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward }));
+  }
+
+  /** The session always publishes `adClaim`; the optional contract field narrows it here. */
+  function adClaimOf(session: OnlineGameSession): AdClaimState {
+    return session.getMultiplayerSnapshot().adClaim!;
+  }
+
+  it('freezes simulation, input and gameplay sends during an ad while the claim send stays allowed (AC-12)', () => {
+    const engine = createFakeEngine(snapshot());
+    const harness = createAdHarness({ engine: engine.engine });
+    joinAccount(harness);
+    harness.fake.scheduler.tick(0);
+    expect(engine.advancements).toEqual([0]);
+
+    const listener = vi.fn();
+    const unsubscribe = harness.session.subscribeMultiplayer(listener);
+    expect(harness.session.getMultiplayerSnapshot().adInterrupted).toBe(false);
+
+    harness.session.setAdInterruption!(true);
+    expect(harness.session.getMultiplayerSnapshot().adInterrupted).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Idempotent: a repeated `beforeAd` publishes nothing new.
+    harness.session.setAdInterruption!(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Frozen simulation and input: no advance, no engine event.
+    harness.fake.scheduler.tick(16);
+    expect(engine.advancements).toEqual([0]);
+    harness.fake.keys.emitKey('ArrowRight');
+    tapOn(harness.fake.canvas, 400, 400);
+    expect(engine.events).toEqual([]);
+
+    // The claim frame is the one outbound message the interruption allows.
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+    expect(harness.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-ad-1' }]);
+
+    const publicationsBeforeResume = listener.mock.calls.length;
+    harness.session.setAdInterruption!(false);
+    expect(harness.session.getMultiplayerSnapshot().adInterrupted).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(publicationsBeforeResume + 1);
+
+    // The frozen frame advanced the frame baseline, so resume has no time jump.
+    harness.fake.scheduler.tick(32);
+    expect(engine.advancements).toEqual([0, 16]);
+    harness.fake.keys.emitKey('ArrowRight');
+    expect(engine.events).toEqual([{ type: 'rotate', axis: 'yaw', direction: 1 }]);
+    unsubscribe();
+  });
+
+  it('persists the panel claim id synchronously before sending and keeps one claim per attempt', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    harness.trace.length = 0;
+
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    expect(harness.trace).toEqual(['persist', 'send']);
+    const expected = {
+      claimId: 'claim-ad-1',
+      watchedAtMs: NOW,
+      nextRetryAtMs: NOW + 1_000,
+      attempts: 1,
+    };
+    expect(harness.storage.items.get(CLAIM_KEY)).toBe(JSON.stringify(expected));
+    expect(harness.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-ad-1' }]);
+    expect(harness.session.getMultiplayerSnapshot().joinedAccountId).toBe('acct-1');
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'pending',
+      pending: expected,
+      storageWarning: false,
+    });
+
+    // An unacknowledged claim is never overwritten by a second attempt.
+    expect(harness.session.claimAdReward!('claim-ad-2')).toBe(false);
+    expect(harness.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-ad-1' }]);
+  });
+
+  it('retries the same id with the bounded 1 s, 2 s, 4 s backoff', () => {
+    vi.useFakeTimers();
+    const harness = createAdHarness();
+    joinAccount(harness);
+
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+    expect(harness.wire.sent).toHaveLength(1);
+
+    vi.advanceTimersByTime(999);
+    expect(harness.wire.sent).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(harness.wire.sent).toHaveLength(2);
+    vi.advanceTimersByTime(1_999);
+    expect(harness.wire.sent).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(harness.wire.sent).toHaveLength(3);
+    vi.advanceTimersByTime(3_999);
+    expect(harness.wire.sent).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(harness.wire.sent).toHaveLength(4);
+
+    expect(harness.wire.sent).toEqual([
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+    ]);
+    expect(harness.storage.items.get(CLAIM_KEY)).toBe(
+      JSON.stringify({
+        claimId: 'claim-ad-1',
+        watchedAtMs: NOW,
+        nextRetryAtMs: NOW + 4_000,
+        attempts: 4,
+      }),
+    );
+  });
+
+  it('clears a matching adRewardClaimed once and adopts the server state', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    harness.wire.emit({
+      type: 'adRewardClaimed',
+      claimId: 'claim-ad-1',
+      reward: GRANT,
+      adReward: CLAIMED,
+    });
+
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(false);
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'success',
+      pending: null,
+      storageWarning: false,
+    });
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(CLAIMED);
+
+    // A repeated/duplicate frame is idempotent: still success, still no pending entry.
+    harness.wire.emit({
+      type: 'adRewardClaimed',
+      claimId: 'claim-ad-1',
+      reward: GRANT,
+      adReward: CLAIMED,
+    });
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'success',
+      pending: null,
+      storageWarning: false,
+    });
+  });
+
+  it('keeps its own pending claim when another tab wins and updates adReward silently (AC-19)', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    harness.wire.emit({
+      type: 'adRewardClaimed',
+      claimId: 'claim-tab-2',
+      reward: GRANT,
+      adReward: CLAIMED,
+    });
+
+    // No toast and no clear: this tab still waits for its own id's outcome.
+    expect(adClaimOf(harness.session).status).toBe('pending');
+    expect(adClaimOf(harness.session).pending?.claimId).toBe('claim-ad-1');
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(true);
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(CLAIMED);
+
+    // Its own definitive outcome then clears with the cooldown, never a success toast.
+    harness.wire.emit({ type: 'error', code: 'ad_cooldown' });
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'cooldown',
+      pending: null,
+      storageWarning: false,
+    });
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(false);
+  });
+
+  it.each<[ErrorCode, 'cooldown' | 'expired']>([
+    ['ad_cooldown', 'cooldown'],
+    ['bad_message', 'expired'],
+    ['not_authenticated', 'expired'],
+  ])('clears a definitive %s and reports %s', (code, status) => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    harness.wire.emit({ type: 'error', code });
+
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status,
+      pending: null,
+      storageWarning: false,
+    });
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(false);
+  });
+
+  it.each<ErrorCode>(['ad_unavailable', 'rate_limited', 'not_joined'])(
+    'keeps and retries after the retryable %s',
+    (code) => {
+      vi.useFakeTimers();
+      const harness = createAdHarness();
+      joinAccount(harness);
+      expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+      harness.wire.emit({ type: 'error', code });
+
+      expect(adClaimOf(harness.session).status).toBe('retry');
+      expect(adClaimOf(harness.session).pending?.claimId).toBe(
+        'claim-ad-1',
+      );
+      expect(harness.storage.items.has(CLAIM_KEY)).toBe(true);
+      expect(harness.wire.sent).toHaveLength(1);
+
+      vi.advanceTimersByTime(1_000);
+      expect(harness.wire.sent).toEqual([
+        { type: 'claimAdReward', claimId: 'claim-ad-1' },
+        { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      ]);
+    },
+  );
+
+  it('survives a reload and replays the same claim id after the account welcome (AC-32)', () => {
+    const storage = new FakeAdStorage();
+    const first = createAdHarness({ storage });
+    joinAccount(first);
+    expect(first.session.claimAdReward!('claim-ad-1')).toBe(true);
+    first.session.dispose();
+
+    const reloaded = createAdHarness({ storage });
+    // The socket is open but not welcomed: no claim frame may leave yet.
+    expect(reloaded.wire.sent).toEqual([]);
+    expect(reloaded.session.getMultiplayerSnapshot().joinedAccountId).toBeNull();
+
+    joinAccount(reloaded, CLAIMED);
+
+    expect(reloaded.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-ad-1' }]);
+    expect(reloaded.session.getMultiplayerSnapshot().adReward).toEqual(CLAIMED);
+    // Reconnect/reload never clears an unacknowledged claim.
+    expect(storage.items.has(CLAIM_KEY)).toBe(true);
+    expect(adClaimOf(reloaded.session).pending?.claimId).toBe(
+      'claim-ad-1',
+    );
+  });
+
+  it('never reads or replays another account’s pending key', () => {
+    const storage = new FakeAdStorage();
+    const first = createAdHarness({ storage });
+    joinAccount(first);
+    expect(first.session.claimAdReward!('claim-ad-1')).toBe(true);
+    first.session.dispose();
+
+    const other = createAdHarness({ storage });
+    other.wire.emit(
+      welcomeMessage({
+        identity: { kind: 'account', accountId: 'acct-2', username: 'Player 2' },
+        adReward: OPEN,
+      }),
+    );
+
+    expect(other.wire.sent).toEqual([]);
+    expect(storage.items.has(CLAIM_KEY)).toBe(true);
+    expect(other.session.getMultiplayerSnapshot().joinedAccountId).toBe('acct-2');
+    expect(other.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'idle',
+      pending: null,
+      storageWarning: false,
+    });
+  });
+
+  it('keeps the pending claim across a disconnect and replays after the reconnect welcome', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    harness.wire.emitStatus('disconnected');
+    expect(adClaimOf(harness.session).status).toBe('retry');
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(true);
+
+    // A reconnect without a welcome sends nothing (the server has not re-joined).
+    harness.wire.emitStatus('connected');
+    expect(harness.wire.sent).toHaveLength(1);
+
+    joinAccount(harness, CLAIMED);
+    expect(harness.wire.sent).toEqual([
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+    ]);
+    expect(adClaimOf(harness.session).pending?.claimId).toBe(
+      'claim-ad-1',
+    );
+  });
+
+  it('replays on the online event, but only when the account is welcomed', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    harness.online.emit();
+    expect(harness.wire.sent).toEqual([
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+    ]);
+
+    harness.wire.emitStatus('disconnected');
+    harness.online.emit();
+    expect(harness.wire.sent).toHaveLength(2);
+    expect(adClaimOf(harness.session).status).toBe('retry');
+
+    harness.wire.emitStatus('connected');
+    joinAccount(harness);
+    expect(harness.wire.sent).toHaveLength(3);
+    expect(adClaimOf(harness.session).pending?.claimId).toBe(
+      'claim-ad-1',
+    );
+  });
+
+  it('classifies a throwing send as retryable network failure and keeps the same id', () => {
+    vi.useFakeTimers();
+    const harness = createAdHarness({ throwOnSend: true });
+    joinAccount(harness);
+
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+    expect(harness.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-ad-1' }]);
+    expect(adClaimOf(harness.session).status).toBe('retry');
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(true);
+
+    vi.advanceTimersByTime(1_000);
+    expect(harness.wire.sent).toEqual([
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+    ]);
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(true);
+  });
+
+  it('expires at exactly 23 h, clears and reports expired without replaying (AC-33)', () => {
+    const storage = new FakeAdStorage();
+    const watchedAtMs = NOW - AD_PENDING_CLAIM_TTL_MS;
+    storage.items.set(
+      CLAIM_KEY,
+      JSON.stringify({
+        claimId: 'claim-old',
+        watchedAtMs,
+        nextRetryAtMs: watchedAtMs + 1_000,
+        attempts: 1,
+      }),
+    );
+    const harness = createAdHarness({ storage });
+
+    joinAccount(harness);
+
+    expect(harness.wire.sent).toEqual([]);
+    expect(storage.items.has(CLAIM_KEY)).toBe(false);
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'expired',
+      pending: null,
+      storageWarning: false,
+    });
+  });
+
+  it('keeps and replays a claim one millisecond before the 23 h boundary', () => {
+    const storage = new FakeAdStorage();
+    const watchedAtMs = NOW - AD_PENDING_CLAIM_TTL_MS + 1;
+    storage.items.set(
+      CLAIM_KEY,
+      JSON.stringify({
+        claimId: 'claim-fresh',
+        watchedAtMs,
+        nextRetryAtMs: watchedAtMs + 1_000,
+        attempts: 1,
+      }),
+    );
+    const harness = createAdHarness({ storage });
+
+    joinAccount(harness);
+
+    expect(harness.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-fresh' }]);
+    expect(storage.items.has(CLAIM_KEY)).toBe(true);
+  });
+
+  it('expires an in-flight claim when the retry tick crosses the 23 h boundary', () => {
+    vi.useFakeTimers();
+    const harness = createAdHarness();
+    joinAccount(harness);
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    harness.now.value = NOW + AD_PENDING_CLAIM_TTL_MS;
+    vi.advanceTimersByTime(1_000);
+
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(false);
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'expired',
+      pending: null,
+      storageWarning: false,
+    });
+    expect(harness.wire.sent).toHaveLength(1);
+  });
+
+  it('replays an existing durable claim instead of overwriting it with a fresh id', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    harness.storage.items.set(
+      CLAIM_KEY,
+      JSON.stringify({
+        claimId: 'claim-other-tab',
+        watchedAtMs: NOW,
+        nextRetryAtMs: NOW + 1_000,
+        attempts: 1,
+      }),
+    );
+
+    expect(harness.session.claimAdReward!('claim-new')).toBe(false);
+
+    expect(harness.wire.sent).toEqual([
+      { type: 'claimAdReward', claimId: 'claim-other-tab' },
+    ]);
+    expect(harness.storage.items.get(CLAIM_KEY)).toBe(
+      JSON.stringify({
+        claimId: 'claim-other-tab',
+        watchedAtMs: NOW,
+        nextRetryAtMs: NOW + 1_000,
+        attempts: 1,
+      }),
+    );
+  });
+
+  it('adopts welcome/worldEntered adReward and ignores stale lastClaimedAt values (AC-15, AC-19)', () => {
+    const engine = createFakeEngine(snapshot());
+    const harness = createAdHarness({ engine: engine.engine });
+    joinAccount(harness);
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(OPEN);
+
+    const firstClaim = adRewardState(
+      '2026-11-30T12:00:00.000Z',
+      '2026-12-01T12:00:00.000Z',
+      '2026-11-30T12:00:00.000Z',
+    );
+    harness.wire.emit(
+      worldEnteredMessage({ identity: ACCOUNT_IDENTITY, adReward: firstClaim }),
+    );
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(firstClaim);
+
+    // A stale never-claimed state cannot move the countdown backward.
+    harness.wire.emit(welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward: OPEN }));
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(firstClaim);
+
+    // An older claim timestamp is ignored.
+    const older = adRewardState(
+      '2026-11-29T12:00:00.000Z',
+      '2026-11-30T12:00:00.000Z',
+      '2026-11-29T12:00:00.000Z',
+    );
+    harness.wire.emit(welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward: older }));
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(firstClaim);
+
+    // A newer claim timestamp is adopted.
+    const newer = adRewardState(
+      '2026-12-01T12:00:00.000Z',
+      '2026-12-02T12:00:00.000Z',
+      '2026-12-01T12:00:00.000Z',
+    );
+    harness.wire.emit(welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward: newer }));
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(newer);
+
+    // The same claim with an older server time is stale and ignored…
+    const sameClaimOlderServer = adRewardState(
+      newer.lastClaimedAt,
+      newer.nextAvailableAt,
+      '2026-12-01T11:00:00.000Z',
+    );
+    harness.wire.emit(
+      welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward: sameClaimOlderServer }),
+    );
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(newer);
+
+    // …while a fresher server time for the same claim refreshes the countdown anchor.
+    const sameClaimFresherServer = adRewardState(
+      newer.lastClaimedAt,
+      newer.nextAvailableAt,
+      '2026-12-02T00:00:00.000Z',
+    );
+    harness.wire.emit(
+      welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward: sameClaimFresherServer }),
+    );
+    expect(harness.session.getMultiplayerSnapshot().adReward).toEqual(
+      sameClaimFresherServer,
+    );
+  });
+
+  it('is a guest no-op: no account identity, no persistence and no claim frame', () => {
+    const harness = createAdHarness();
+    harness.wire.emit(welcomeMessage({ identity: { kind: 'guest', playerId: 'p1' } }));
+
+    expect(harness.session.getMultiplayerSnapshot().joinedAccountId).toBeNull();
+    expect(harness.session.getMultiplayerSnapshot().adReward).toBeNull();
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(false);
+    expect(harness.session.claimAdReward!('')).toBe(false);
+    expect(harness.wire.sent).toEqual([]);
+    expect(harness.storage.items.size).toBe(0);
+  });
+
+  it('uses window.localStorage and the window online event by default', () => {
+    const storage = new FakeAdStorage();
+    const onlineListeners = new Set<() => void>();
+    vi.stubGlobal('window', {
+      localStorage: storage,
+      addEventListener: (type: string, handler: () => void) => {
+        if (type === 'online') {
+          onlineListeners.add(handler);
+        }
+      },
+      removeEventListener: (type: string, handler: () => void) => {
+        if (type === 'online') {
+          onlineListeners.delete(handler);
+        }
+      },
+    });
+    const fake = createFakeEnv();
+    const wire = createFakeTransport();
+    const session = createGameSession({
+      env: fake.env,
+      transport: wire.transport,
+      now: () => NOW,
+    });
+    openSessions.push(session);
+    session.attach(fake.canvas.surface);
+    wire.emitStatus('connected');
+    wire.emit(welcomeMessage({ identity: ACCOUNT_IDENTITY, adReward: OPEN }));
+
+    expect(onlineListeners.size).toBe(1);
+    expect(session.claimAdReward!('claim-ad-1')).toBe(true);
+    expect(storage.items.has(CLAIM_KEY)).toBe(true);
+
+    for (const handler of [...onlineListeners]) {
+      handler();
+    }
+    expect(wire.sent).toEqual([
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+      { type: 'claimAdReward', claimId: 'claim-ad-1' },
+    ]);
+
+    session.dispose();
+    expect(onlineListeners.size).toBe(0);
+  });
+
+  it('falls back to memory and publishes storageWarning when persistence throws (AC-32)', () => {
+    const storage = new FakeAdStorage();
+    storage.failWrites = true;
+    const harness = createAdHarness({ storage });
+    joinAccount(harness);
+
+    expect(harness.session.claimAdReward!('claim-ad-1')).toBe(true);
+
+    expect(harness.session.getMultiplayerSnapshot().adClaim).toEqual({
+      status: 'pending',
+      pending: {
+        claimId: 'claim-ad-1',
+        watchedAtMs: NOW,
+        nextRetryAtMs: NOW + 1_000,
+        attempts: 1,
+      },
+      storageWarning: true,
+    });
+    expect(storage.items.has(CLAIM_KEY)).toBe(false);
+    expect(harness.wire.sent).toEqual([{ type: 'claimAdReward', claimId: 'claim-ad-1' }]);
+  });
+
+  it('clears an expired durable claim instead of adopting a fresh id', () => {
+    const harness = createAdHarness();
+    joinAccount(harness);
+    harness.storage.items.set(
+      CLAIM_KEY,
+      JSON.stringify({
+        claimId: 'claim-expired',
+        watchedAtMs: NOW - AD_PENDING_CLAIM_TTL_MS,
+        nextRetryAtMs: NOW - AD_PENDING_CLAIM_TTL_MS + 1_000,
+        attempts: 1,
+      }),
+    );
+
+    expect(harness.session.claimAdReward!('claim-new')).toBe(false);
+
+    expect(harness.wire.sent).toEqual([]);
+    expect(harness.storage.items.has(CLAIM_KEY)).toBe(false);
+    expect(adClaimOf(harness.session).status).toBe('expired');
   });
 });
 

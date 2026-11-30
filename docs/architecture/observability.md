@@ -62,7 +62,7 @@ The startup schema bootstrap and the in-process expired-verification cleanup log
 
 - **Error fields only.** Failure events carry `errorType` (the error's `name`, or `unknown`) and an optional string SQLSTATE-style `code`; the error message, stack, `detail` and `hint` are never copied into a field, because PostgreSQL can put SQL text or row data there.
 - **No SQL, rows or secrets.** The events carry schema metadata (`table`, `missingColumns`), aggregate counts (`tables`, `checked`, `created`, `outdated`, `migrated`, `deleted`), durations, constants (`reason`, `stage`) and the error fields above. No connection string, SQL text, query parameter, email, username, account id, token/hash, cookie, authorization value, error message or stack is logged.
-- **No new metric.** This feature adds no metric series and the fixed catalog below stays at exactly 30 metrics: no `cubeclicker_db_bootstrap*` or `cubeclicker_db_cleanup*` series exists, and `/metrics` continues to serve only the catalog entries listed in § Metrics catalog.
+- **No new metric.** This feature adds no metric series and the fixed catalog below stays at exactly 31 metrics: no `cubeclicker_db_bootstrap*` or `cubeclicker_db_cleanup*` series exists, and `/metrics` continues to serve only the catalog entries listed in § Metrics catalog.
 - **Visibility.** `db_schema_bootstrap_skipped { reason: 'no_database' }` and `db_verification_cleanup_skipped { reason: 'no_database' }` are debug lines for host-only runs without a database; the `disabled` variants are info lines because an operator turned a service off explicitly.
 
 ## Email delivery events
@@ -86,7 +86,7 @@ Registration and resend log one redacted warning when the email transport reject
 
 ## Metrics catalog
 
-The registry defines exactly the 30 metrics below. The object key is the metric name and each definition carries its type, help text, label names and **allowed values per label**. `inc`/`set`/`observe` throw for an unknown metric, an undeclared label, a missing declared label or a label value outside its allow-list, so user-controlled strings can never become a Prometheus series. There is no catalog label named `playerId`, `userId`, `accountId`, `email`, `token`, `ip`, `remoteAddress` or `serverId`.
+The registry defines exactly the 31 metrics below. The object key is the metric name and each definition carries its type, help text, label names and **allowed values per label**. `inc`/`set`/`observe` throw for an unknown metric, an undeclared label, a missing declared label or a label value outside its allow-list, so user-controlled strings can never become a Prometheus series. There is no catalog label named `playerId`, `userId`, `accountId`, `email`, `token`, `ip`, `remoteAddress` or `serverId`.
 
 All names are prefixed `cubeclicker_`. Catalog-declared label names are only `reason`, `type`, `scope`, `result` and `signal`. Histogram `_bucket` samples additionally carry the renderer-reserved `le` label, whose bucket bounds are generated from the definition and are exempt from the catalog allow-list. The renderer sorts metric names and label names, escapes label values (backslash, double quote and newline), renders cumulative `_bucket`/`_sum`/`_count` samples with a `+Inf` bucket, and ends the body with exactly one newline.
 
@@ -98,8 +98,8 @@ All names are prefixed `cubeclicker_`. Catalog-declared label names are only `re
 | `cubeclicker_ws_connections_closed_total` | counter | `reason`: `client` `heartbeat` `error` `server` | Connections closed, by reason. |
 | `cubeclicker_ws_connections_rejected_total` | counter | `reason`: `capacity` | Upgrade attempts rejected before a connection was created. |
 | `cubeclicker_ws_heartbeat_timeouts_total` | counter | — | Connections terminated for missing pongs. |
-| `cubeclicker_ws_messages_received_total` | counter | `type`: `join`, `rejoin`, `explode`, `cubeCompleted`, `rotate`, `purchaseUpgrade`, `openLootbox`, `equipPart`, `unequipPart`, `setAppearance`, `ping`, `leave`, `invalid`, `oversized` | Client frames received, by decoded type (or invalid/oversized). |
-| `cubeclicker_ws_messages_encoded_total` | counter | `type`: `hello`, `welcome`, `worldEntered`, `memberJoined`, `memberLeft`, `cubeRotated`, `memberAppearance`, `miniCubeRemoved`, `miniCubesRemoved`, `levelAdvanced`, `stateSync`, `economyUpdate`, `upgradesUpdate`, `customizationUpdate`, `lootboxOpened`, `activityEvent`, `leaderboardUpdate`, `error`, `pong` | Server messages encoded once, by type. |
+| `cubeclicker_ws_messages_received_total` | counter | `type`: `join`, `rejoin`, `explode`, `cubeCompleted`, `rotate`, `purchaseUpgrade`, `openLootbox`, `equipPart`, `unequipPart`, `setAppearance`, `claimAdReward`, `ping`, `leave`, `invalid`, `oversized` | Client frames received, by decoded type (or invalid/oversized). |
+| `cubeclicker_ws_messages_encoded_total` | counter | `type`: `hello`, `welcome`, `worldEntered`, `memberJoined`, `memberLeft`, `cubeRotated`, `memberAppearance`, `miniCubeRemoved`, `miniCubesRemoved`, `levelAdvanced`, `stateSync`, `economyUpdate`, `upgradesUpdate`, `customizationUpdate`, `lootboxOpened`, `activityEvent`, `leaderboardUpdate`, `adRewardClaimed`, `error`, `pong` | Server messages encoded once, by type. |
 | `cubeclicker_ws_frames_sent_total` | counter | same as encoded | Successful per-recipient frame deliveries. |
 | `cubeclicker_ws_broadcasts_total` | counter | — | Server broadcasts (one encode per broadcast). |
 | `cubeclicker_ws_broadcast_fanout` | histogram | — | Recipients per server broadcast; buckets `1,2,5,10,25,50,100,200`. |
@@ -122,8 +122,11 @@ All names are prefixed `cubeclicker_`. Catalog-declared label names are only `re
 | `cubeclicker_db_queries_total` | counter | `result`: `ok`, `error` | Runtime pool queries, by outcome. |
 | `cubeclicker_db_query_duration_seconds` | histogram | — | Runtime pool query duration; buckets `0.001,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5`. |
 | `cubeclicker_shutdown_total` | counter | `signal`: `SIGTERM`, `SIGINT` | Graceful shutdowns initiated. |
+| `cubeclicker_ad_claims_total` | counter | `result`: `success`, `replay`, `cooldown`, `unavailable`, `rate_limited`, `unauthenticated`, `not_joined`, `error` | Rewarded-ad claim frames handled, by outcome. |
 
 The received `type` allow-list includes `leave`; `cubeclicker_ws_messages_received_total{type="leave"}` increments once per accepted client frame. An explicit leave drops `members_active` immediately; a grace close keeps the member until expiry. The received list also includes the guest `setAppearance` frame, counted once per decoded frame (including a report the hub later drops as rate-limited or unchanged). The encoded and frame-sent allow-lists include `activityEvent` and `leaderboardUpdate`; one broadcast increments the encoded counter once and the frames-sent counter once per recipient. They also include `memberAppearance` — one encoded count per broadcast and one frames-sent count per recipient of the public appearance projection ([realtime](realtime.md#public-appearance-projection)).
+
+The rewarded-ads values follow the same directions: `cubeclicker_ws_messages_received_total{type="claimAdReward"}` increments once per decoded claim frame, `cubeclicker_ws_messages_encoded_total{type="adRewardClaimed"}` once per encoded result frame, and `cubeclicker_ws_frames_sent_total{type="adRewardClaimed"}` once per recipient (one for a direct-only replay, one plus each other joined account tab for a fresh success). The claim outcome itself is counted once by `cubeclicker_ad_claims_total{result=…}` at the branch that handled it: `success`/`replay` after the repository result, `cooldown` when the 24 h window is still active, `unavailable` for the flag-off/no-repository path and a repository failure (`error` also increments the existing error path), `rate_limited`, `unauthenticated` and `not_joined`. Codec-invalid claim frames never reach the ad counter; they stay under the existing `cubeclicker_ws_messages_received_total{type="invalid"}`. No label carries `claimId`, account id, username, email or free text, and the claim path adds no log event or PII ([realtime](realtime.md#rewarded-ads-claim-path)).
 
 The four histograms render cumulative bucket counters plus `_sum` and `_count`. Example scrape lines are `cubeclicker_ws_connections_open 2`, `cubeclicker_ws_messages_received_total{type="join"} 2` and `cubeclicker_db_query_duration_seconds_bucket{le="0.025"} 0`.
 
@@ -150,7 +153,7 @@ The overlay is a development-only diagnostic surface. It is enabled by the build
 VITE_PERF_OVERLAY=true podman compose up
 ```
 
-With the flag on, `<PerfOverlay>` renders an `<aside data-testid="perf-overlay" aria-live="off">` in the corner with five rows:
+With the flag on, `<PerfOverlay>` renders an `<aside data-testid="perf-overlay" aria-live="off">` in the corner with six rows:
 
 | Row | Meaning |
 | --- | --- |
@@ -159,6 +162,9 @@ With the flag on, `<PerfOverlay>` renders an `<aside data-testid="perf-overlay" 
 | `Draw calls <n>` | `renderer.info.render.calls` for the frame, including composer passes. |
 | `Triangles <n>` | `renderer.info.render.triangles` for the frame. |
 | `WS RTT <n> ms` | Round-trip time of the diagnostic WebSocket `ping`/`pong`; `—` when unavailable. |
+| `Ads open <n> req <n> …` | The rewarded-ads counters: menu opens, ad requests, terminal break statuses, viewed/dismissed and claim attempt/success/cooldown/error. Rendered only when the ad metrics recorder is supplied; with no ad wiring the row does not exist. |
+
+- **Rewarded-ad counters.** `src/frontend/src/ads/metrics.ts` is a pure in-memory recorder (`menuOpen`, `adRequest`, `breakDone` for every closed `AdBreakStatus`, `viewed`, `dismissed`, `claimAttempt`, `claimSuccess`, `claimCooldown`, `claimError`). It performs no network I/O, carries no PII and holds no ad identifier; the `Ads` row is the only consumer and it is gated by `VITE_PERF_OVERLAY`, so the counters never render in a production UI. Backend claim outcomes are the Prometheus counter above, not a frontend metric.
 
 - **Polling.** Stats refresh every 250 ms; RTT refreshes every 1000 ms (one diagnostic ping per second, matching the server limit). Both intervals and any in-flight measurement are cleaned up on unmount.
 - **RTT protocol.** The client sends the additive diagnostic frame `{ "type": "ping", "t": <rounded clock> }` only while the transport is `connected`; the server echoes the same finite numeric `t` as `{ "type": "pong", "t": … }`. A missing pong times out to `—` after 2000 ms. A second ping within 1000 ms per connection is dropped and counted in `cubeclicker_rate_limit_drops_total{scope="ping"}`. The pair is connection-local diagnostics: it changes no membership, board, economy or other game state.

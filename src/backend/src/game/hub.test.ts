@@ -7858,3 +7858,670 @@ describe('explicit leave (presence-and-activity-liveness)', () => {
     ]);
   });
 });
+
+/**
+ * Rewarded ads (`rewarded-ads-monetization` T6).
+ *
+ * The suite pins the hub's placement, claim precedence, per-account 5/s limiter, the
+ * direct-plus-other-tab fan-out, latest-claim replay, the 24 h boundary and reconnect
+ * behavior. The clock starts at 1 000 000 ms so every ISO timestamp in an assertion is a
+ * concrete literal (`1970-01-01T00:16:40.000Z`).
+ */
+describe('rewarded ads (rewarded-ads-monetization T6)', () => {
+  const CLAIM_AT = 1_000_000;
+  const FIRST_LAST_CLAIMED = '1970-01-01T00:16:40.000Z';
+  const FIRST_NEXT_AVAILABLE = '1970-01-02T00:16:40.000Z';
+
+  /**
+   * In-memory repository whose grant can fail while replay/cooldown stay side-effect free.
+   * `failNextGrant` throws only when the next claim would write (no latest id, cooldown
+   * passed), so the cooldown-before-grant precedence stays observable.
+   */
+  class FailingGrantRepository extends InMemoryEconomyRepository {
+    failNextGrant = false;
+
+    override async claimAdReward(
+      userId: string,
+      claimId: string,
+      reward: Parameters<InMemoryEconomyRepository['claimAdReward']>[2],
+      cooldownMs: number,
+      nowMs: number,
+    ): ReturnType<InMemoryEconomyRepository['claimAdReward']> {
+      const { lastClaimedAtMs } = await this.findAdRewardState(userId);
+      if (
+        this.failNextGrant &&
+        (lastClaimedAtMs === null || nowMs >= lastClaimedAtMs + cooldownMs)
+      ) {
+        this.failNextGrant = false;
+        throw new Error('repository unavailable');
+      }
+      return super.claimAdReward(userId, claimId, reward, cooldownMs, nowMs);
+    }
+  }
+
+  /** In-memory repository that can hold the grant result after its write (revision race). */
+  class DeferredClaimRepository extends InMemoryEconomyRepository {
+    private claimHold: Promise<void> | null = null;
+    private releaseClaim: (() => void) | null = null;
+
+    holdNextClaim(): () => void {
+      this.claimHold = new Promise<void>((resolve) => {
+        this.releaseClaim = resolve;
+      });
+      return () => {
+        this.releaseClaim?.();
+        this.releaseClaim = null;
+      };
+    }
+
+    override async claimAdReward(
+      userId: string,
+      claimId: string,
+      reward: Parameters<InMemoryEconomyRepository['claimAdReward']>[2],
+      cooldownMs: number,
+      nowMs: number,
+    ): ReturnType<InMemoryEconomyRepository['claimAdReward']> {
+      const result = await super.claimAdReward(userId, claimId, reward, cooldownMs, nowMs);
+      const hold = this.claimHold;
+      if (hold !== null) {
+        this.claimHold = null;
+        await hold;
+      }
+      return result;
+    }
+  }
+
+  interface AdsHarnessOptions {
+    enabled?: boolean;
+    repo?: InMemoryEconomyRepository;
+    withRepo?: boolean;
+    config?: Partial<GameConfig>;
+  }
+
+  function createAdsHarness(options: AdsHarnessOptions = {}) {
+    const repo = options.repo ?? new InMemoryEconomyRepository();
+    const metrics = createMetrics();
+    const config: GameConfig = {
+      ...loadGameConfig({}),
+      adRewardEnabled: options.enabled ?? true,
+      ...options.config,
+    };
+    let clock = CLAIM_AT;
+    const hub = createGameHub({
+      config,
+      now: () => clock,
+      random: () => () => 0,
+      timers: { setInterval, clearInterval, setTimeout, clearTimeout },
+      metrics,
+      ...(options.withRepo === false ? {} : { economy: repo }),
+    });
+    return {
+      config,
+      hub,
+      metrics,
+      repo,
+      clock: () => clock,
+      connect(userId: string | null = 'u1', username = 'alice'): FakePeer {
+        const peer = new FakePeer();
+        hub.attach(peer, userId === null ? null : { userId, username, verified: true });
+        return peer;
+      },
+      join(peer: FakePeer): void {
+        peer.receive(JSON.stringify({ type: 'join' }));
+      },
+      claim(peer: FakePeer, claimId: unknown): void {
+        peer.receive(JSON.stringify({ type: 'claimAdReward', claimId }));
+      },
+      advance(ms: number): void {
+        clock += ms;
+        vi.advanceTimersByTime(ms);
+      },
+      setNow(ms: number): void {
+        clock = ms;
+      },
+    };
+  }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 100; i += 1) {
+      await Promise.resolve();
+    }
+  }
+
+  /** The numeric value of one exact rendered sample (`name{labels}`), or `null`. */
+  function sampleValue(metrics: Metrics, sample: string): number | null {
+    const line = metrics
+      .render()
+      .split('\n')
+      .find((candidate) => candidate.startsWith(`${sample} `));
+    if (line === undefined) {
+      return null;
+    }
+    return Number(line.slice(sample.length + 1));
+  }
+
+  function adClaimCount(metrics: Metrics, result: string): number | null {
+    return sampleValue(metrics, `cubeclicker_ad_claims_total{result="${result}"}`);
+  }
+
+  function adState(
+    lastClaimedAt: string | null,
+    nextAvailableAt: string | null,
+    serverTime: string,
+  ): { lastClaimedAt: string | null; nextAvailableAt: string | null; serverTime: string } {
+    return { lastClaimedAt, nextAvailableAt, serverTime };
+  }
+
+  const CLAIMED_AT_HUB_CLOCK = {
+    type: 'adRewardClaimed',
+    claimId: 'claim-a',
+    reward: { lootboxes: 1, keys: 1, coins: 25 },
+    adReward: adState(FIRST_LAST_CLAIMED, FIRST_NEXT_AVAILABLE, FIRST_LAST_CLAIMED),
+  } as const;
+
+  const ECONOMY_AFTER_ONE_CLAIM = {
+    type: 'economyUpdate',
+    coins: 25,
+    clicks: 0,
+    facesDestroyed: 0,
+    cubesDestroyed: 0,
+  } as const;
+
+  const CUSTOMIZATION_AFTER_ONE_CLAIM = {
+    type: 'customizationUpdate',
+    lootboxes: 1,
+    keys: 1,
+    parts: {},
+    appearance: {},
+  } as const;
+
+  it('carries adReward on an enabled account placement only, loading it on join (AC-3/AC-15)', async () => {
+    const enabled = createAdsHarness();
+    const findSpy = vi.spyOn(enabled.repo, 'findAdRewardState');
+    const account = enabled.connect();
+    enabled.join(account);
+    await settle();
+
+    expect(welcomeOf(account).adReward).toEqual(
+      adState(null, null, FIRST_LAST_CLAIMED),
+    );
+    expect(findSpy).toHaveBeenCalledTimes(1);
+    expect(findSpy).toHaveBeenCalledWith('u1');
+
+    const guest = enabled.connect(null);
+    enabled.join(guest);
+    await settle();
+    expect('adReward' in welcomeOf(guest)).toBe(false);
+
+    const disabled = createAdsHarness({ enabled: false });
+    const disabledFind = vi.spyOn(disabled.repo, 'findAdRewardState');
+    const disabledAccount = disabled.connect();
+    disabled.join(disabledAccount);
+    await settle();
+
+    expect('adReward' in welcomeOf(disabledAccount)).toBe(false);
+    expect(disabledFind).not.toHaveBeenCalled();
+  });
+
+  it('rejects not-joined, guest and flag-off claims with the pinned codes and metrics (AC-3/AC-17)', async () => {
+    const h = createAdsHarness({ enabled: false });
+
+    const notJoined = h.connect();
+    h.claim(notJoined, 'claim-a');
+    await settle();
+    expect(notJoined.messages()).toEqual([{ type: 'error', code: 'not_joined' }]);
+    expect(adClaimCount(h.metrics, 'not_joined')).toBe(1);
+
+    const guest = h.connect(null);
+    h.join(guest);
+    await settle();
+    guest.clear();
+
+    // A malformed id is a codec failure before the account check, and is not an ad metric.
+    h.claim(guest, '');
+    await settle();
+    expect(guest.messages()).toEqual([{ type: 'error', code: 'bad_message' }]);
+    expect(adClaimCount(h.metrics, 'unauthenticated')).toBeNull();
+
+    guest.clear();
+    h.claim(guest, 'claim-a');
+    await settle();
+    expect(guest.messages()).toEqual([{ type: 'error', code: 'not_authenticated' }]);
+    expect(adClaimCount(h.metrics, 'unauthenticated')).toBe(1);
+
+    const account = h.connect();
+    h.join(account);
+    await settle();
+    account.clear();
+    h.claim(account, 'claim-a');
+    await settle();
+
+    expect(account.messages()).toEqual([{ type: 'error', code: 'ad_unavailable' }]);
+    expect(adClaimCount(h.metrics, 'unavailable')).toBe(1);
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: null });
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 0,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+  });
+
+  it('maps an enabled account without a repository to ad_unavailable (AC-3/AC-17)', async () => {
+    const h = createAdsHarness({ withRepo: false });
+    const peer = h.connect();
+    h.join(peer);
+    await settle();
+    peer.clear();
+
+    h.claim(peer, 'claim-a');
+    await settle();
+
+    expect(peer.messages()).toEqual([{ type: 'error', code: 'ad_unavailable' }]);
+    expect(adClaimCount(h.metrics, 'unavailable')).toBe(1);
+  });
+
+  it('grants once, fans one encoded frame to the other tab and excludes other accounts (AC-16/AC-19)', async () => {
+    const h = createAdsHarness();
+    const first = h.connect('u1', 'alice');
+    h.join(first);
+    const second = h.connect('u1', 'alice');
+    h.join(second);
+    const stranger = h.connect('u2', 'bob');
+    h.join(stranger);
+    await settle();
+    first.clear();
+    second.clear();
+    stranger.clear();
+    const stringify = vi.spyOn(JSON, 'stringify');
+
+    h.claim(first, 'claim-a');
+    await settle();
+
+    expect(messagesWithoutLeaderboard(first)).toEqual([
+      ECONOMY_AFTER_ONE_CLAIM,
+      CUSTOMIZATION_AFTER_ONE_CLAIM,
+      CLAIMED_AT_HUB_CLOCK,
+    ]);
+    expect(messagesWithoutLeaderboard(second)).toEqual([
+      ECONOMY_AFTER_ONE_CLAIM,
+      CUSTOMIZATION_AFTER_ONE_CLAIM,
+      CLAIMED_AT_HUB_CLOCK,
+    ]);
+    expect(messagesWithoutLeaderboard(stranger)).toEqual([]);
+    // Exactly one `adRewardClaimed` on the claiming tab, and one encode for two deliveries.
+    expect(onlyType(first, 'adRewardClaimed')).toEqual(CLAIMED_AT_HUB_CLOCK);
+    expect(encodeCallsFor(stringify, 'adRewardClaimed')).toHaveLength(1);
+    expect(
+      sampleValue(h.metrics, 'cubeclicker_ws_messages_encoded_total{type="adRewardClaimed"}'),
+    ).toBe(1);
+    expect(
+      sampleValue(h.metrics, 'cubeclicker_ws_frames_sent_total{type="adRewardClaimed"}'),
+    ).toBe(2);
+    expect(adClaimCount(h.metrics, 'success')).toBe(1);
+
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(await h.repo.findCustomizationByUserId('u1')).toEqual({
+      lootboxes: 1,
+      keys: 1,
+      parts: {},
+      appearance: {},
+    });
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: CLAIM_AT });
+  });
+
+  it('replays the latest claim directly to the claimer without a grant or other-tab frame (AC-18)', async () => {
+    const h = createAdsHarness();
+    const first = h.connect();
+    h.join(first);
+    const second = h.connect();
+    h.join(second);
+    await settle();
+    first.clear();
+    second.clear();
+
+    h.claim(first, 'claim-a');
+    await settle();
+    expect(onlyType(first, 'adRewardClaimed')).toEqual(CLAIMED_AT_HUB_CLOCK);
+    first.clear();
+    second.clear();
+
+    h.setNow(CLAIM_AT + 1000);
+    h.claim(second, 'claim-a');
+    await settle();
+
+    const replay = {
+      type: 'adRewardClaimed',
+      claimId: 'claim-a',
+      reward: { lootboxes: 1, keys: 1, coins: 25 },
+      adReward: adState(FIRST_LAST_CLAIMED, FIRST_NEXT_AVAILABLE, '1970-01-01T00:16:41.000Z'),
+    };
+    expect(messagesWithoutLeaderboard(second)).toEqual([replay]);
+    expect(messagesWithoutLeaderboard(first)).toEqual([]);
+    expect(adClaimCount(h.metrics, 'success')).toBe(1);
+    expect(adClaimCount(h.metrics, 'replay')).toBe(1);
+    expect(adClaimCount(h.metrics, 'cooldown')).toBeNull();
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: CLAIM_AT });
+  });
+
+  it('refuses a different id at 86,399,999 ms and grants at exactly 24 hours (AC-20)', async () => {
+    const h = createAdsHarness();
+    const peer = h.connect();
+    h.join(peer);
+    await settle();
+    peer.clear();
+
+    h.claim(peer, 'claim-a');
+    await settle();
+    expect(onlyType(peer, 'adRewardClaimed')).toEqual(CLAIMED_AT_HUB_CLOCK);
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+
+    peer.clear();
+    h.setNow(CLAIM_AT + 86_399_999);
+    h.claim(peer, 'claim-b');
+    await settle();
+    expect(peer.messages()).toEqual([{ type: 'error', code: 'ad_cooldown' }]);
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: CLAIM_AT });
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(adClaimCount(h.metrics, 'cooldown')).toBe(1);
+
+    peer.clear();
+    h.setNow(CLAIM_AT + 86_400_000);
+    h.claim(peer, 'claim-c');
+    await settle();
+
+    expect(messagesWithoutLeaderboard(peer)).toEqual([
+      {
+        type: 'economyUpdate',
+        coins: 50,
+        clicks: 0,
+        facesDestroyed: 0,
+        cubesDestroyed: 0,
+      },
+      {
+        type: 'customizationUpdate',
+        lootboxes: 2,
+        keys: 2,
+        parts: {},
+        appearance: {},
+      },
+      {
+        type: 'adRewardClaimed',
+        claimId: 'claim-c',
+        reward: { lootboxes: 1, keys: 1, coins: 25 },
+        adReward: adState(
+          '1970-01-02T00:16:40.000Z',
+          '1970-01-03T00:16:40.000Z',
+          '1970-01-02T00:16:40.000Z',
+        ),
+      },
+    ]);
+    expect(adClaimCount(h.metrics, 'success')).toBe(2);
+  });
+
+  it('admits five claim frames per account per trailing second and rejects the sixth (AC-21)', async () => {
+    const h = createAdsHarness();
+    const first = h.connect();
+    h.join(first);
+    const second = h.connect();
+    h.join(second);
+    await settle();
+    first.clear();
+    second.clear();
+
+    // 1 admitted: the fresh grant.
+    h.claim(first, 'seed');
+    await settle();
+    expect(onlyType(first, 'adRewardClaimed')).toEqual({
+      ...CLAIMED_AT_HUB_CLOCK,
+      claimId: 'seed',
+    });
+    first.clear();
+    second.clear();
+
+    // 2–5 admitted: four cooldown rejections, alternating tabs (per account, not per tab).
+    h.claim(first, 'cooldown-0');
+    h.claim(second, 'cooldown-1');
+    h.claim(first, 'cooldown-2');
+    h.claim(second, 'cooldown-3');
+    await settle();
+    expect(first.messages()).toEqual([
+      { type: 'error', code: 'ad_cooldown' },
+      { type: 'error', code: 'ad_cooldown' },
+    ]);
+    expect(second.messages()).toEqual([
+      { type: 'error', code: 'ad_cooldown' },
+      { type: 'error', code: 'ad_cooldown' },
+    ]);
+
+    // 6 admitted attempt in the same trailing second → rate_limited, no state change.
+    h.claim(first, 'sixth');
+    await settle();
+    expect(first.messages().slice(-1)).toEqual([{ type: 'error', code: 'rate_limited' }]);
+    expect(adClaimCount(h.metrics, 'cooldown')).toBe(4);
+    expect(adClaimCount(h.metrics, 'rate_limited')).toBe(1);
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: CLAIM_AT });
+
+    // The limiter is per account: another account's first claim is not limited.
+    const other = h.connect('u2', 'bob');
+    h.join(other);
+    await settle();
+    other.clear();
+    h.claim(other, 'other-a');
+    await settle();
+    expect(onlyType(other, 'adRewardClaimed')).toEqual({
+      ...CLAIMED_AT_HUB_CLOCK,
+      claimId: 'other-a',
+    });
+    expect(adClaimCount(h.metrics, 'success')).toBe(2);
+    expect(adClaimCount(h.metrics, 'rate_limited')).toBe(1);
+
+    // After a full second the account window is empty again: a cooldown, not rate_limited.
+    first.clear();
+    h.setNow(CLAIM_AT + 1000);
+    h.claim(first, 'later');
+    await settle();
+    expect(first.messages()).toEqual([{ type: 'error', code: 'ad_cooldown' }]);
+    expect(adClaimCount(h.metrics, 'rate_limited')).toBe(1);
+  });
+
+  it('maps a repository failure to ad_unavailable and never overrides a cooldown (AC-16/AC-17)', async () => {
+    const repo = new FailingGrantRepository();
+    const h = createAdsHarness({ repo });
+    const peer = h.connect();
+    h.join(peer);
+    await settle();
+    peer.clear();
+
+    repo.failNextGrant = true;
+    h.claim(peer, 'broken');
+    await settle();
+    expect(peer.messages()).toEqual([{ type: 'error', code: 'ad_unavailable' }]);
+    expect(adClaimCount(h.metrics, 'error')).toBe(1);
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 0,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: null });
+
+    // A successful grant, then a would-be grant fails while the cooldown runs: the
+    // repository classifies the cooldown before any write, so the error code is ad_cooldown.
+    peer.clear();
+    h.claim(peer, 'good');
+    await settle();
+    expect(onlyType(peer, 'adRewardClaimed')).toEqual({
+      ...CLAIMED_AT_HUB_CLOCK,
+      claimId: 'good',
+    });
+    peer.clear();
+    repo.failNextGrant = true;
+    h.claim(peer, 'second');
+    await settle();
+
+    expect(peer.messages()).toEqual([{ type: 'error', code: 'ad_cooldown' }]);
+    expect(adClaimCount(h.metrics, 'error')).toBe(1);
+    expect(adClaimCount(h.metrics, 'cooldown')).toBe(1);
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: CLAIM_AT });
+  });
+
+  it('lets exactly one of two concurrent different-id claims win (AC-18)', async () => {
+    const h = createAdsHarness();
+    const first = h.connect();
+    h.join(first);
+    const second = h.connect();
+    h.join(second);
+    await settle();
+    first.clear();
+    second.clear();
+
+    h.claim(first, 'race-a');
+    h.claim(second, 'race-b');
+    await settle();
+
+    expect(messagesWithoutLeaderboard(first)).toEqual([
+      ECONOMY_AFTER_ONE_CLAIM,
+      CUSTOMIZATION_AFTER_ONE_CLAIM,
+      { ...CLAIMED_AT_HUB_CLOCK, claimId: 'race-a' },
+    ]);
+    expect(messagesWithoutLeaderboard(second)).toEqual([
+      ECONOMY_AFTER_ONE_CLAIM,
+      CUSTOMIZATION_AFTER_ONE_CLAIM,
+      { ...CLAIMED_AT_HUB_CLOCK, claimId: 'race-a' },
+      { type: 'error', code: 'ad_cooldown' },
+    ]);
+    expect(adClaimCount(h.metrics, 'success')).toBe(1);
+    expect(adClaimCount(h.metrics, 'cooldown')).toBe(1);
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(await h.repo.findAdRewardState('u1')).toEqual({ lastClaimedAtMs: CLAIM_AT });
+  });
+
+  it('rejects a stale economy result but still delivers the claim frame (AC-19)', async () => {
+    const repo = new DeferredClaimRepository();
+    const h = createAdsHarness({ repo });
+    const first = h.connect();
+    h.join(first);
+    const second = h.connect();
+    h.join(second);
+    await settle();
+    first.clear();
+    second.clear();
+
+    const release = repo.holdNextClaim();
+    h.claim(first, 'claim-a');
+    await settle();
+    // No claim frame yet: the repository continuation is held.
+    expect(first.messages()).toEqual([]);
+
+    // A newer credit (revision 3) applies while the claim result (revision 2) is in flight.
+    explode(second, 'front:0:0');
+    await settleEconomy(h);
+    first.clear();
+    second.clear();
+
+    release();
+    await settle();
+
+    // The stale claim snapshot is rejected, so no second economyUpdate regresses the totals;
+    // the customization and the direct claim result still reach both tabs (the claim started
+    // at 16:40 and completed after the 250 ms economy window, hence its later serverTime).
+    const lateClaim = {
+      ...CLAIMED_AT_HUB_CLOCK,
+      adReward: adState(FIRST_LAST_CLAIMED, FIRST_NEXT_AVAILABLE, '1970-01-01T00:16:40.250Z'),
+    };
+    expect(messagesWithoutLeaderboard(first)).toEqual([
+      CUSTOMIZATION_AFTER_ONE_CLAIM,
+      lateClaim,
+    ]);
+    expect(messagesWithoutLeaderboard(second)).toEqual([
+      CUSTOMIZATION_AFTER_ONE_CLAIM,
+      lateClaim,
+    ]);
+    expect(sampleValue(h.metrics, 'cubeclicker_economy_revision_rejections_total')).toBe(1);
+    expect(await h.repo.findByUserId('u1')).toEqual({
+      coins: 25.1,
+      clicks: 1,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+  });
+
+  it('rebuilds the persisted adReward on reconnect and on a fresh join (AC-15/AC-19)', async () => {
+    const h = createAdsHarness();
+    const peer = h.connect();
+    h.join(peer);
+    await settle();
+    const token = welcomeOf(peer).token;
+    h.claim(peer, 'claim-a');
+    await settle();
+    peer.clear();
+
+    peer.drop();
+    const resumed = h.connect();
+    resumed.receive(JSON.stringify({ type: 'rejoin', token }));
+    await settle();
+    const resumedWelcome = welcomeOf(resumed);
+    expect(resumedWelcome.adReward).toEqual(
+      adState(FIRST_LAST_CLAIMED, FIRST_NEXT_AVAILABLE, FIRST_LAST_CLAIMED),
+    );
+    expect(resumedWelcome.economy).toEqual({
+      coins: 25,
+      clicks: 0,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
+    expect(resumedWelcome.customization).toEqual({
+      lootboxes: 1,
+      keys: 1,
+      parts: {},
+      appearance: {},
+    });
+
+    // A different tab's fresh join reads the same persisted timestamp from the repository.
+    const later = h.connect();
+    h.join(later);
+    await settle();
+    expect(welcomeOf(later).adReward).toEqual(
+      adState(FIRST_LAST_CLAIMED, FIRST_NEXT_AVAILABLE, FIRST_LAST_CLAIMED),
+    );
+  });
+});

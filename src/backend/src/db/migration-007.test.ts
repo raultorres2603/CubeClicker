@@ -25,6 +25,7 @@ import { loadMigrations, runMigrations } from './migrate.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATION_NAME = '007_economy_revision.sql';
+const NEXT_MIGRATION_NAME = '008_rewarded_ads.sql';
 const PREVIOUS_MIGRATIONS = [
   '001_init.sql',
   '002_economy.sql',
@@ -140,11 +141,12 @@ async function waitForPostgres(connectionString: string): Promise<Client> {
 }
 
 describe('migration 007 statements', () => {
-  it('loads the committed migration after 006', () => {
+  it('loads the committed migration after 006 with 008 next', () => {
     const names = loadMigrations().map((migration) => migration.name);
     const index007 = names.indexOf(MIGRATION_NAME);
     expect(index007).toBeGreaterThan(-1);
     expect(names.slice(0, index007)).toEqual([...PREVIOUS_MIGRATIONS]);
+    expect(names[index007 + 1]).toBe(NEXT_MIGRATION_NAME);
   });
 
   it('adds economy_revision as one additive, idempotent BIGINT column', () => {
@@ -168,7 +170,7 @@ dbDescribe('migration 007 against PostgreSQL', () => {
   let repo: PgEconomyRepository;
   let stopContainer: () => void;
   let appliedInitial: string[] = [];
-  let appliedSeven: string[] = [];
+  let appliedPending: string[] = [];
   let appliedAgain: string[] = [];
   let preColumnCount = -1;
   let columnMeta: ColumnMeta | undefined;
@@ -185,8 +187,13 @@ dbDescribe('migration 007 against PostgreSQL', () => {
     await client.query('CREATE SCHEMA public');
 
     const allMigrations = loadMigrations();
+    // Apply exactly 001-006 first: 007 and the later 008 must remain pending so the
+    // next default run can prove the committed order (007 then 008) is applied once.
+    const previousMigrations = new Set<string>([...PREVIOUS_MIGRATIONS]);
     appliedInitial = await runMigrations(client, {
-      migrations: allMigrations.filter((migration) => migration.name !== MIGRATION_NAME),
+      migrations: allMigrations.filter((migration) =>
+        previousMigrations.has(migration.name),
+      ),
     });
 
     await client.query(
@@ -206,7 +213,7 @@ dbDescribe('migration 007 against PostgreSQL', () => {
     );
     preColumnCount = before.rows.length;
 
-    appliedSeven = await runMigrations(client);
+    appliedPending = await runMigrations(client);
 
     const meta = await client.query<ColumnMeta>(
       `SELECT data_type, is_nullable, column_default
@@ -268,9 +275,9 @@ dbDescribe('migration 007 against PostgreSQL', () => {
     stopContainer?.();
   }, 60_000);
 
-  it('applies 001-006 first, then exactly 007 once', () => {
+  it('applies 001-006 first, then 007 and the later 008 once', () => {
     expect(appliedInitial).toEqual([...PREVIOUS_MIGRATIONS]);
-    expect(appliedSeven).toEqual([MIGRATION_NAME]);
+    expect(appliedPending).toEqual([MIGRATION_NAME, NEXT_MIGRATION_NAME]);
     expect(appliedAgain).toEqual([]);
     expect(recordedMigration).toBe(MIGRATION_NAME);
   });

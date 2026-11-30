@@ -14,6 +14,7 @@
 
 import { useEffect, useState, type ReactElement } from 'react';
 
+import type { AdMetrics, AdMetricsSnapshot } from '../ads/metrics';
 import type { OnlineGameSession } from '../game/session';
 import type { PerfStats } from '../perf/overlay';
 
@@ -28,6 +29,24 @@ export type PerfOverlaySession = Pick<OnlineGameSession, 'getPerfStats' | 'measu
 
 export interface PerfOverlayProps {
   session: PerfOverlaySession;
+  /**
+   * The shared pure ad counters (AC-26). When present the overlay reads them on the same
+   * 250 ms stats poll and renders a sixth `Ads` row; without them the overlay keeps the
+   * original five rows. `App` supplies the recorder only behind `VITE_PERF_OVERLAY`.
+   */
+  adMetrics?: AdMetrics;
+}
+
+/**
+ * Formats the sixth overlay row from a counter snapshot. The layout is deliberately
+ * compact (`11px` monospace) and starts with the `Ads` label pinned by AC-26.
+ */
+export function formatAdMetricsRow(metrics: AdMetricsSnapshot): string {
+  return (
+    `Ads open ${metrics.menuOpen} req ${metrics.adRequest} ` +
+    `view ${metrics.viewed} dismiss ${metrics.dismissed} ` +
+    `claim ${metrics.claimAttempt}/${metrics.claimSuccess}/${metrics.claimCooldown}/${metrics.claimError}`
+  );
 }
 
 const OVERLAY_STYLE = {
@@ -47,10 +66,13 @@ const OVERLAY_STYLE = {
   whiteSpace: 'nowrap',
 } as const;
 
-/** The rendered overlay: five exact rows, with `—` placeholders before the first sample. */
-export function PerfOverlay({ session }: PerfOverlayProps): ReactElement {
+/** The rendered overlay: five exact rows (plus `Ads`), with `—` placeholders before data. */
+export function PerfOverlay({ session, adMetrics }: PerfOverlayProps): ReactElement {
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [rtt, setRtt] = useState<number | null>(null);
+  const [ads, setAds] = useState<AdMetricsSnapshot | null>(
+    () => adMetrics?.snapshot() ?? null,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +81,9 @@ export function PerfOverlay({ session }: PerfOverlayProps): ReactElement {
       const next = session.getPerfStats?.() ?? null;
       if (!cancelled) {
         setStats(next);
+        if (adMetrics !== undefined) {
+          setAds(adMetrics.snapshot());
+        }
       }
     };
     readStats();
@@ -92,7 +117,7 @@ export function PerfOverlay({ session }: PerfOverlayProps): ReactElement {
       clearInterval(statsTimer);
       clearInterval(rttTimer);
     };
-  }, [session]);
+  }, [session, adMetrics]);
 
   return (
     <aside data-testid="perf-overlay" aria-live="off" style={OVERLAY_STYLE}>
@@ -101,6 +126,7 @@ export function PerfOverlay({ session }: PerfOverlayProps): ReactElement {
       <div>{stats === null ? 'Draw calls —' : `Draw calls ${stats.drawCalls}`}</div>
       <div>{stats === null ? 'Triangles —' : `Triangles ${stats.triangles}`}</div>
       <div>{rtt === null ? 'WS RTT —' : `WS RTT ${rtt} ms`}</div>
+      {ads === null ? null : <div>{formatAdMetricsRow(ads)}</div>}
     </aside>
   );
 }

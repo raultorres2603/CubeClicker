@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 
 import type { GameStats } from '../game/types';
 import { CoinIcon, CubeIcon, CursorIcon, KeyIcon, LootboxIcon, ServerIcon } from './icons';
+import { SupportLink } from './SupportLink';
 
 export const HUD_BLINK_MS = 200;
 
@@ -38,6 +39,7 @@ export function Hud({
   minimized = false,
   blinking = false,
   coinPops = [],
+  supportUrl,
   onToggleMinimize,
 }: {
   stats: GameStats;
@@ -51,6 +53,11 @@ export function Hud({
   blinking?: boolean;
   /** Up to `MOTION.coinMaxConcurrent` coin gains; oldest dropped by the owner (AC-39). */
   coinPops?: readonly HudCoinPop[];
+  /**
+   * The validated `VITE_SUPPORT_URL` (AC-22). `SupportLink` renders one anchor when it is
+   * a safe absolute HTTPS URL and nothing otherwise; the link is independent of ads.
+   */
+  supportUrl?: string | null;
   onToggleMinimize?: () => void;
 }): ReactElement {
   const coins = (stats.coins ?? 0).toFixed(2);
@@ -114,6 +121,7 @@ export function Hud({
           <ServerIcon />Server <span data-stat="server">{serverId}</span>
         </p>
       </div>
+      <SupportLink supportUrl={supportUrl} className="hud-support" />
       {onToggleMinimize ? (
         <button
           type="button"

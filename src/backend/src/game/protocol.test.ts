@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { helloMessage } from '../app.js';
+import { AD_CLAIM_ID_MAX_LENGTH, AD_REWARD_COOLDOWN_MS } from './ads.js';
 import { loadGameConfig } from './config.js';
 import { allIds } from './cubes.js';
 import {
@@ -10,6 +11,8 @@ import {
   APPEARANCE_JSON_MAX_BYTES,
   APPEARANCE_MAX_ENTRIES,
   APPEARANCE_VALUE_MAX_LENGTH,
+  type AdReward,
+  type AdRewardState,
   type CubeState,
   type CubeSync,
   LEADERBOARD_TOP_LIMIT,
@@ -22,7 +25,12 @@ import {
   type Placement,
   type CustomizationState,
   activityEventMessage,
+  adRewardClaimedMessage,
+  adRewardState,
+  claimAdRewardMessage,
   copyActivityEvent,
+  copyAdReward,
+  copyAdRewardState,
   copyAppearance,
   copyLeaderboardSnapshot,
   cubeRotatedMessage,
@@ -43,6 +51,8 @@ import {
   type LootboxOpened,
   lootboxOpenedMessage,
   parseActivityEvent,
+  parseAdReward,
+  parseAdRewardState,
   parseAppearance,
   parseClientMessage,
   parseLeaderboardSnapshot,
@@ -2477,5 +2487,479 @@ describe('stateSync / levelAdvanced bytes are unchanged (AC-7/AC-14)', () => {
     ).toBe(
       '{"type":"levelAdvanced","playerId":"p1","levelIndex":3,"gridSize":7,"styleId":"violet-nebula","position":{"x":38.197186342054884,"y":0},"removedIds":[]}',
     );
+  });
+});
+
+/**
+ * Rewarded-ads protocol contract (feature `rewarded-ads-monetization`, AC-14/AC-15).
+ *
+ * The fixtures are shared verbatim with `src/frontend/src/multiplayer/protocol.test.ts`;
+ * both mirrors must accept/reject exactly the same frames.
+ */
+const AD_CLAIM_ID = 'claim-1';
+
+const AD_CLAIM_ID_64 = 'c'.repeat(AD_CLAIM_ID_MAX_LENGTH);
+
+const AD_REWARD: AdReward = { lootboxes: 1, keys: 1, coins: 25 };
+
+/** The pre-claim state: both nullable timestamps are `null`, `serverTime` is canonical. */
+const AD_REWARD_STATE_FRESH: AdRewardState = {
+  lastClaimedAt: null,
+  nextAvailableAt: null,
+  serverTime: '2026-11-28T12:00:00.000Z',
+};
+
+/** The post-claim state: the next claim becomes available exactly 24 h later. */
+const AD_REWARD_STATE_CLAIMED: AdRewardState = {
+  lastClaimedAt: '2026-11-28T12:00:00.000Z',
+  nextAvailableAt: '2026-11-29T12:00:00.000Z',
+  serverTime: '2026-11-28T12:00:00.000Z',
+};
+
+/** The exact fresh-success frame (parity fixture copied verbatim into the frontend suite). */
+const AD_REWARD_CLAIMED_TEXT =
+  '{"type":"adRewardClaimed","claimId":"claim-1","reward":{"lootboxes":1,"keys":1,"coins":25},"adReward":{"lastClaimedAt":"2026-11-28T12:00:00.000Z","nextAvailableAt":"2026-11-29T12:00:00.000Z","serverTime":"2026-11-28T12:00:00.000Z"}}';
+
+/** The exact latest-claim replay frame: same grant/state, later receipt time, no new grant. */
+const AD_REWARD_CLAIMED_REPLAY_TEXT =
+  '{"type":"adRewardClaimed","claimId":"claim-1","reward":{"lootboxes":1,"keys":1,"coins":25},"adReward":{"lastClaimedAt":"2026-11-28T12:00:00.000Z","nextAvailableAt":"2026-11-29T12:00:00.000Z","serverTime":"2026-11-28T12:00:05.000Z"}}';
+
+/** A minimal account placement that carries the pre-claim `adReward` (AC-15). */
+const AD_ACCOUNT_PLACEMENT: Placement = {
+  playerId: 'p1',
+  name: 'Player 1',
+  token: '0123456789abcdef0123456789abcdef',
+  serverId: 1,
+  maxUsers: 10,
+  position: { x: 0, y: 0 },
+  self: {
+    levelIndex: 0,
+    gridSize: 3,
+    styleId: 'obsidian-neon',
+    removedIds: [],
+    yawSteps: 0,
+    pitchSteps: 0,
+  },
+  roster: [],
+  identity: { kind: 'account', accountId: 'acc-1', username: 'alice' },
+  adReward: AD_REWARD_STATE_FRESH,
+};
+
+describe('parseClientMessage — claimAdReward (AC-14)', () => {
+  it('decodes a one-character claim id (lower boundary)', () => {
+    expect(parseClientMessage('{"type":"claimAdReward","claimId":"a"}')).toEqual({
+      ok: true,
+      message: { type: 'claimAdReward', claimId: 'a' },
+    });
+  });
+
+  it('decodes a 64-character claim id (upper boundary)', () => {
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'claimAdReward', claimId: AD_CLAIM_ID_64 })),
+    ).toEqual({
+      ok: true,
+      message: { type: 'claimAdReward', claimId: AD_CLAIM_ID_64 },
+    });
+  });
+
+  it('decodes an opaque mixed-character claim id and drops unknown extra fields', () => {
+    expect(
+      parseClientMessage(
+        '{"type":"claimAdReward","claimId":"claim-2026-11-29T12:00:00.000Z_AbC-123","reward":{"coins":9999}}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: 'claimAdReward', claimId: 'claim-2026-11-29T12:00:00.000Z_AbC-123' },
+    });
+  });
+
+  it.each([
+    ['a missing claimId', '{"type":"claimAdReward"}'],
+    ['an empty claimId', '{"type":"claimAdReward","claimId":""}'],
+    ['a 65-character claimId', JSON.stringify({ type: 'claimAdReward', claimId: 'c'.repeat(65) })],
+    ['a null claimId', '{"type":"claimAdReward","claimId":null}'],
+    ['a numeric claimId', '{"type":"claimAdReward","claimId":7}'],
+    ['a boolean claimId', '{"type":"claimAdReward","claimId":true}'],
+    ['an object claimId', '{"type":"claimAdReward","claimId":{"claimId":"abc"}}'],
+    ['an array claimId', '{"type":"claimAdReward","claimId":["abc"]}'],
+  ])('rejects %s with bad_message', (_label, text) => {
+    expect(parseClientMessage(text)).toEqual({ ok: false, error: 'bad_message' });
+  });
+});
+
+describe('parseAdReward — reward bounds (AC-14)', () => {
+  it('accepts the approved grant and the zero bounds', () => {
+    expect(parseAdReward({ lootboxes: 1, keys: 1, coins: 25 })).toStrictEqual({
+      lootboxes: 1,
+      keys: 1,
+      coins: 25,
+    });
+    expect(parseAdReward({ lootboxes: 0, keys: 0, coins: 0 })).toStrictEqual({
+      lootboxes: 0,
+      keys: 0,
+      coins: 0,
+    });
+  });
+
+  it('accepts a fractional finite coin total', () => {
+    expect(parseAdReward({ lootboxes: 2, keys: 0, coins: 0.5 })).toStrictEqual({
+      lootboxes: 2,
+      keys: 0,
+      coins: 0.5,
+    });
+  });
+
+  it('drops unknown extra fields', () => {
+    expect(
+      parseAdReward({ lootboxes: 1, keys: 1, coins: 25, claimId: 'claim-1', reward: {} }),
+    ).toStrictEqual({ lootboxes: 1, keys: 1, coins: 25 });
+  });
+
+  it.each([
+    ['negative lootboxes', { lootboxes: -1, keys: 1, coins: 25 }],
+    ['fractional lootboxes', { lootboxes: 1.5, keys: 1, coins: 25 }],
+    ['string lootboxes', { lootboxes: '1', keys: 1, coins: 25 }],
+    ['negative keys', { lootboxes: 1, keys: -1, coins: 25 }],
+    ['fractional keys', { lootboxes: 1, keys: 0.5, coins: 25 }],
+    ['negative coins', { lootboxes: 1, keys: 1, coins: -0.01 }],
+    ['NaN coins', { lootboxes: 1, keys: 1, coins: Number.NaN }],
+    ['infinite coins', { lootboxes: 1, keys: 1, coins: Number.POSITIVE_INFINITY }],
+    ['missing coins', { lootboxes: 1, keys: 1 }],
+    ['empty reward', {}],
+  ])('rejects %s', (_label, payload) => {
+    expect(parseAdReward(payload)).toBeNull();
+  });
+
+  it.each([
+    ['null', null],
+    ['an array', [1, 1, 25]],
+    ['a number', 25],
+    ['a string', 'reward'],
+  ])('rejects a non-object reward (%s)', (_label, payload) => {
+    expect(parseAdReward(payload)).toBeNull();
+  });
+});
+
+describe('parseAdRewardState — canonical ISO-8601 UTC (AC-14)', () => {
+  it('accepts the pre-claim null state', () => {
+    expect(parseAdRewardState(AD_REWARD_STATE_FRESH)).toStrictEqual(AD_REWARD_STATE_FRESH);
+  });
+
+  it('accepts the post-claim canonical state', () => {
+    expect(parseAdRewardState(AD_REWARD_STATE_CLAIMED)).toStrictEqual(AD_REWARD_STATE_CLAIMED);
+  });
+
+  it('accepts millisecond and zero-epoch canonical timestamps', () => {
+    expect(
+      parseAdRewardState({
+        lastClaimedAt: '2023-11-14T22:13:20.123Z',
+        nextAvailableAt: '1970-01-01T00:00:00.000Z',
+        serverTime: '2023-11-14T22:13:20.123Z',
+      }),
+    ).toStrictEqual({
+      lastClaimedAt: '2023-11-14T22:13:20.123Z',
+      nextAvailableAt: '1970-01-01T00:00:00.000Z',
+      serverTime: '2023-11-14T22:13:20.123Z',
+    });
+  });
+
+  it('drops unknown extra fields', () => {
+    expect(
+      parseAdRewardState({
+        lastClaimedAt: null,
+        nextAvailableAt: null,
+        serverTime: '2026-11-28T12:00:00.000Z',
+        lastClaimId: 'claim-1',
+      }),
+    ).toStrictEqual(AD_REWARD_STATE_FRESH);
+  });
+
+  it.each([
+    ['a locale date', { lastClaimedAt: '11/28/2026', nextAvailableAt: null, serverTime: '2026-11-28T12:00:00.000Z' }],
+    ['a date-only lastClaimedAt', { lastClaimedAt: '2026-11-28', nextAvailableAt: null, serverTime: '2026-11-28T12:00:00.000Z' }],
+    ['a non-canonical offset', { lastClaimedAt: '2026-11-28T12:00:00+01:00', nextAvailableAt: null, serverTime: '2026-11-28T12:00:00.000Z' }],
+    ['an overflowing date', { lastClaimedAt: '2026-02-30T00:00:00.000Z', nextAvailableAt: null, serverTime: '2026-11-28T12:00:00.000Z' }],
+    ['a numeric lastClaimedAt', { lastClaimedAt: 0, nextAvailableAt: null, serverTime: '2026-11-28T12:00:00.000Z' }],
+    ['a date-only nextAvailableAt', { lastClaimedAt: null, nextAvailableAt: '2026-11-29', serverTime: '2026-11-28T12:00:00.000Z' }],
+    ['a missing serverTime', { lastClaimedAt: null, nextAvailableAt: null }],
+    ['a null serverTime', { lastClaimedAt: null, nextAvailableAt: null, serverTime: null }],
+    ['a numeric serverTime', { lastClaimedAt: null, nextAvailableAt: null, serverTime: 123 }],
+    ['a non-canonical serverTime', { lastClaimedAt: null, nextAvailableAt: null, serverTime: '2026-11-28T12:00:00+01:00' }],
+    ['an empty serverTime', { lastClaimedAt: null, nextAvailableAt: null, serverTime: '' }],
+    ['a missing lastClaimedAt', { nextAvailableAt: null, serverTime: '2026-11-28T12:00:00.000Z' }],
+  ])('rejects %s', (_label, payload) => {
+    expect(parseAdRewardState(payload)).toBeNull();
+  });
+
+  it.each([
+    ['null', null],
+    ['an array', []],
+    ['a string', '2026-11-28T12:00:00.000Z'],
+  ])('rejects a non-object state (%s)', (_label, payload) => {
+    expect(parseAdRewardState(payload)).toBeNull();
+  });
+});
+
+describe('adRewardState builder (AC-14/AC-15)', () => {
+  it('builds the pre-claim state from a null last claim', () => {
+    expect(adRewardState(null, Date.parse('2026-11-28T12:00:00.000Z'))).toStrictEqual(
+      AD_REWARD_STATE_FRESH,
+    );
+  });
+
+  it('builds nextAvailableAt exactly 24 h after the last claim', () => {
+    const lastClaimedAtMs = Date.parse('2026-11-28T12:00:00.000Z');
+    const state = adRewardState(lastClaimedAtMs, lastClaimedAtMs + 1_001);
+
+    expect(state).toStrictEqual({
+      lastClaimedAt: '2026-11-28T12:00:00.000Z',
+      nextAvailableAt: '2026-11-29T12:00:00.000Z',
+      serverTime: '2026-11-28T12:00:01.001Z',
+    });
+    expect(Date.parse(state.nextAvailableAt as string) - Date.parse(state.lastClaimedAt as string)).toBe(
+      AD_REWARD_COOLDOWN_MS,
+    );
+  });
+
+  it('keeps millisecond precision in both timestamps', () => {
+    expect(adRewardState(1_700_000_000_123, 1_700_000_000_123)).toStrictEqual({
+      lastClaimedAt: '2023-11-14T22:13:20.123Z',
+      nextAvailableAt: '2023-11-15T22:13:20.123Z',
+      serverTime: '2023-11-14T22:13:20.123Z',
+    });
+  });
+});
+
+describe('copyAdReward / copyAdRewardState (AC-14)', () => {
+  it('returns equal fresh objects', () => {
+    const state = { ...AD_REWARD_STATE_CLAIMED };
+    const stateCopy = copyAdRewardState(state);
+    expect(stateCopy).toStrictEqual(AD_REWARD_STATE_CLAIMED);
+    expect(stateCopy).not.toBe(state);
+
+    const reward = { ...AD_REWARD };
+    const rewardCopy = copyAdReward(reward);
+    expect(rewardCopy).toStrictEqual(AD_REWARD);
+    expect(rewardCopy).not.toBe(reward);
+  });
+
+  it('does not alias the source when it is mutated later', () => {
+    const state = { ...AD_REWARD_STATE_CLAIMED };
+    const reward = { ...AD_REWARD };
+    const stateCopy = copyAdRewardState(state);
+    const rewardCopy = copyAdReward(reward);
+
+    state.serverTime = '2026-01-01T00:00:00.000Z';
+    reward.coins = 9_999;
+
+    expect(stateCopy).toStrictEqual(AD_REWARD_STATE_CLAIMED);
+    expect(rewardCopy).toStrictEqual({ lootboxes: 1, keys: 1, coins: 25 });
+  });
+});
+
+describe('adRewardClaimedMessage (AC-14/AC-16/AC-18)', () => {
+  it('builds the exact success frame', () => {
+    expect(
+      adRewardClaimedMessage({
+        claimId: AD_CLAIM_ID,
+        reward: AD_REWARD,
+        adReward: AD_REWARD_STATE_CLAIMED,
+      }),
+    ).toStrictEqual({
+      type: 'adRewardClaimed',
+      claimId: 'claim-1',
+      reward: { lootboxes: 1, keys: 1, coins: 25 },
+      adReward: {
+        lastClaimedAt: '2026-11-28T12:00:00.000Z',
+        nextAvailableAt: '2026-11-29T12:00:00.000Z',
+        serverTime: '2026-11-28T12:00:00.000Z',
+      },
+    });
+  });
+
+  it('copies the reward and the state so later mutations cannot leak in', () => {
+    const reward = { ...AD_REWARD };
+    const state = { ...AD_REWARD_STATE_CLAIMED };
+    const message = adRewardClaimedMessage({ claimId: AD_CLAIM_ID, reward, adReward: state });
+
+    reward.coins = 9_999;
+    state.lastClaimedAt = '2026-01-01T00:00:00.000Z';
+
+    expect(message).toStrictEqual({
+      type: 'adRewardClaimed',
+      claimId: 'claim-1',
+      reward: { lootboxes: 1, keys: 1, coins: 25 },
+      adReward: AD_REWARD_STATE_CLAIMED,
+    });
+  });
+
+  it('encodes the exact fresh-success frame', () => {
+    expect(
+      encodeServerMessage(
+        adRewardClaimedMessage({
+          claimId: AD_CLAIM_ID,
+          reward: AD_REWARD,
+          adReward: AD_REWARD_STATE_CLAIMED,
+        }),
+      ),
+    ).toBe(AD_REWARD_CLAIMED_TEXT);
+  });
+
+  it('encodes the exact latest-claim replay frame with no second grant', () => {
+    expect(
+      encodeServerMessage(
+        adRewardClaimedMessage({
+          claimId: AD_CLAIM_ID,
+          reward: AD_REWARD,
+          adReward: { ...AD_REWARD_STATE_CLAIMED, serverTime: '2026-11-28T12:00:05.000Z' },
+        }),
+      ),
+    ).toBe(AD_REWARD_CLAIMED_REPLAY_TEXT);
+  });
+
+  it.each([
+    [
+      'an empty claim id',
+      { claimId: '', reward: AD_REWARD, adReward: AD_REWARD_STATE_CLAIMED },
+    ],
+    [
+      'a 65-character claim id',
+      { claimId: 'c'.repeat(65), reward: AD_REWARD, adReward: AD_REWARD_STATE_CLAIMED },
+    ],
+    [
+      'negative lootboxes',
+      {
+        claimId: AD_CLAIM_ID,
+        reward: { lootboxes: -1, keys: 1, coins: 25 },
+        adReward: AD_REWARD_STATE_CLAIMED,
+      },
+    ],
+    [
+      'a fractional key count',
+      {
+        claimId: AD_CLAIM_ID,
+        reward: { lootboxes: 1, keys: 0.5, coins: 25 },
+        adReward: AD_REWARD_STATE_CLAIMED,
+      },
+    ],
+    [
+      'a non-finite coin total',
+      {
+        claimId: AD_CLAIM_ID,
+        reward: { lootboxes: 1, keys: 1, coins: Number.POSITIVE_INFINITY },
+        adReward: AD_REWARD_STATE_CLAIMED,
+      },
+    ],
+    [
+      'a non-ISO lastClaimedAt',
+      {
+        claimId: AD_CLAIM_ID,
+        reward: AD_REWARD,
+        adReward: { ...AD_REWARD_STATE_CLAIMED, lastClaimedAt: '11/28/2026' },
+      },
+    ],
+    [
+      'a date-only serverTime',
+      {
+        claimId: AD_CLAIM_ID,
+        reward: AD_REWARD,
+        adReward: { ...AD_REWARD_STATE_CLAIMED, serverTime: '2026-11-28' },
+      },
+    ],
+  ])('throws TypeError for %s instead of encoding it', (_label, payload) => {
+    expect(() => adRewardClaimedMessage(payload as AdRewardClaimed)).toThrow(
+      new TypeError('invalid adRewardClaimed payload'),
+    );
+  });
+});
+
+describe('claimAdRewardMessage (AC-14)', () => {
+  it('builds the exact client claim frame', () => {
+    expect(claimAdRewardMessage('claim-1')).toStrictEqual({
+      type: 'claimAdReward',
+      claimId: 'claim-1',
+    });
+  });
+
+  it('encodes a 64-character id as one JSON frame', () => {
+    expect(JSON.stringify(claimAdRewardMessage(AD_CLAIM_ID_64))).toBe(
+      `{"type":"claimAdReward","claimId":"${AD_CLAIM_ID_64}"}`,
+    );
+  });
+
+  it('rejects an empty or 65-character claim id instead of encoding it', () => {
+    expect(() => claimAdRewardMessage('')).toThrow(
+      new TypeError('invalid claimAdReward payload'),
+    );
+    expect(() => claimAdRewardMessage('c'.repeat(65))).toThrow(
+      new TypeError('invalid claimAdReward payload'),
+    );
+  });
+});
+
+describe('placement adReward field (AC-15)', () => {
+  it('welcomeMessage copies adReward when present', () => {
+    const state = { ...AD_REWARD_STATE_CLAIMED };
+    const message = welcomeMessage({ ...PLACEMENT, adReward: state });
+
+    if (message.type !== 'welcome') {
+      throw new Error('expected a welcome message');
+    }
+    expect(message.adReward).toStrictEqual(AD_REWARD_STATE_CLAIMED);
+    expect(message.adReward).not.toBe(state);
+
+    state.serverTime = '2026-01-01T00:00:00.000Z';
+    expect(message.adReward).toStrictEqual(AD_REWARD_STATE_CLAIMED);
+  });
+
+  it('worldEnteredMessage copies adReward when present', () => {
+    const message = worldEnteredMessage({
+      ...PLACEMENT,
+      identity: { kind: 'account', accountId: 'acc-1', username: 'alice' },
+      adReward: AD_REWARD_STATE_FRESH,
+    });
+
+    if (message.type !== 'worldEntered') {
+      throw new Error('expected a worldEntered message');
+    }
+    expect(message.adReward).toStrictEqual(AD_REWARD_STATE_FRESH);
+    expect(message.identity).toStrictEqual({
+      kind: 'account',
+      accountId: 'acc-1',
+      username: 'alice',
+    });
+  });
+
+  it('omits adReward for a guest or flag-off placement', () => {
+    expect(welcomeMessage(PLACEMENT)).not.toHaveProperty('adReward');
+    expect(worldEnteredMessage(PLACEMENT)).not.toHaveProperty('adReward');
+  });
+
+  it('encodes the account placement with the pre-claim state in the wire order', () => {
+    expect(encodeServerMessage(welcomeMessage(AD_ACCOUNT_PLACEMENT))).toBe(
+      '{"type":"welcome","playerId":"p1","name":"Player 1","token":"0123456789abcdef0123456789abcdef","serverId":1,"maxUsers":10,"position":{"x":0,"y":0},"self":{"levelIndex":0,"gridSize":3,"styleId":"obsidian-neon","removedIds":[],"yawSteps":0,"pitchSteps":0},"roster":[],"activity":[],"identity":{"kind":"account","accountId":"acc-1","username":"alice"},"adReward":{"lastClaimedAt":null,"nextAvailableAt":null,"serverTime":"2026-11-28T12:00:00.000Z"}}',
+    );
+  });
+});
+
+describe('ErrorCode rewarded ads (AC-14)', () => {
+  it('builds the cooldown error', () => {
+    expect(errorMessage('ad_cooldown')).toStrictEqual({ type: 'error', code: 'ad_cooldown' });
+  });
+
+  it('builds the unavailable error without a detail', () => {
+    expect(errorMessage('ad_unavailable')).toStrictEqual({
+      type: 'error',
+      code: 'ad_unavailable',
+    });
+  });
+
+  it('still builds the existing auth and rate errors', () => {
+    expect(errorMessage('not_authenticated')).toStrictEqual({
+      type: 'error',
+      code: 'not_authenticated',
+    });
+    expect(errorMessage('rate_limited')).toStrictEqual({ type: 'error', code: 'rate_limited' });
+    expect(errorMessage('bad_message')).toStrictEqual({ type: 'error', code: 'bad_message' });
   });
 });

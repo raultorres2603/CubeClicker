@@ -1,0 +1,13 @@
+# CubeClicker ads.txt
+#
+# Placeholder only: rewarded ads ship disabled (VITE_ADS_ENABLED=false), so no
+# seller line is authorized by this file.
+#
+# Before enabling real ads, the owner must replace this placeholder with the
+# line issued by Google AdSense for the approved publisher account, in exactly
+# this form (one line, no trailing comment):
+#
+#   google.com, pub-<16-digit publisher id>, DIRECT, f08c47fec0942fa0
+#
+# The frontend build gate (`scripts/check-ads-txt.mjs`) fails the build when
+# VITE_ADS_ENABLED=true and this file does not contain the matching seller line.

@@ -53,8 +53,18 @@
  *   catalog slot keys, non-empty string values ≤ 40 characters, encoded appearance ≤ 700 bytes)
  *   and a `memberAppearance` server frame is built by {@link memberAppearanceMessage}.
  *   `stateSync` and `levelAdvanced` gain no field and keep their accepted bytes.
+ * - `claimAdReward`/`adRewardClaimed` and `Placement.adReward` are the additive rewarded-ads
+ *   contract (feature `rewarded-ads-monetization`, AC-14/AC-15). The claim id is an opaque
+ *   1–64 character string; the reward bounds are non-negative integers for lootboxes/keys and
+ *   a finite non-negative number for coins; every `AdRewardState` timestamp is either `null`
+ *   (where the type allows it) or a **canonical** ISO-8601 UTC string
+ *   (`new Date(value).toISOString() === value`), so a non-ISO value is `bad_message`.
+ *   {@link adRewardState} derives `nextAvailableAt` from the pinned 24 h cooldown, and
+ *   {@link adRewardClaimedMessage} re-validates + copies its payload before it reaches the
+ *   wire. The feature ships dark; the flag and every delivery rule live in the hub.
  */
 
+import { AD_REWARD_COOLDOWN_MS, isValidClaimId } from './ads.js';
 import { isValidSlotIdV3 } from './parts-v3.js';
 import type { Position } from './servers.js';
 
@@ -240,6 +250,38 @@ export interface LeaderboardSnapshot {
   };
 }
 
+/**
+ * The server-authoritative ad-reward state (`rewarded-ads-monetization` AC-14/AC-15).
+ *
+ * `lastClaimedAt`/`nextAvailableAt` are canonical ISO-8601 UTC strings or `null` before the
+ * first claim; `serverTime` is always canonical. The client derives the countdown from
+ * `nextAvailableAt - serverTime`, never from its own clock, and merges the state
+ * monotonically by `lastClaimedAt` (`null` is oldest).
+ */
+export interface AdRewardState {
+  lastClaimedAt: string | null;
+  nextAvailableAt: string | null;
+  serverTime: string;
+}
+
+/** One successful ad claim's grant (AC-14/AC-16): 1 lootbox + 1 key + `AD_REWARD_COINS`. */
+export interface AdReward {
+  lootboxes: number;
+  keys: number;
+  coins: number;
+}
+
+/**
+ * The `adRewardClaimed` payload: the client's claim id, the grant and the resulting
+ * authoritative state. A replay of the latest claim carries the same shape without a new
+ * grant (AC-18).
+ */
+export interface AdRewardClaimed {
+  claimId: string;
+  reward: AdReward;
+  adReward: AdRewardState;
+}
+
 /** The pinned error codes (spec § 8). */
 export type ErrorCode =
   | 'bad_message'
@@ -257,7 +299,9 @@ export type ErrorCode =
   | 'no_key'
   | 'unknown_part'
   | 'not_owned'
-  | 'unknown_slot';
+  | 'unknown_slot'
+  | 'ad_cooldown'
+  | 'ad_unavailable';
 
 /** Client → server catalog (spec § 8). */
 export type ClientMessage =
@@ -271,6 +315,7 @@ export type ClientMessage =
   | { type: 'equipPart'; partId: string }
   | { type: 'unequipPart'; slotId: string }
   | { type: 'setAppearance'; appearance: Record<string, string> }
+  | { type: 'claimAdReward'; claimId: string }
   | { type: 'ping'; t: number }
   | { type: 'leave' };
 
@@ -293,6 +338,7 @@ export type ServerMessage =
       economy?: EconomyState;
       upgrades?: UpgradeState;
       customization?: CustomizationState;
+      adReward?: AdRewardState;
     }
   | {
       type: 'worldEntered';
@@ -310,6 +356,7 @@ export type ServerMessage =
       economy?: EconomyState;
       upgrades?: UpgradeState;
       customization?: CustomizationState;
+      adReward?: AdRewardState;
     }
   | { type: 'memberJoined'; member: MemberState }
   | { type: 'memberLeft'; playerId: string; reason: 'left' | 'moved' }
@@ -342,6 +389,7 @@ export type ServerMessage =
   | { type: 'upgradesUpdate'; upgrades: UpgradeState }
   | { type: 'customizationUpdate'; lootboxes: number; keys: number; parts: Record<string, number>; appearance: Record<string, string> }
   | ({ type: 'lootboxOpened' } & LootboxOpened)
+  | ({ type: 'adRewardClaimed' } & AdRewardClaimed)
   | { type: 'error'; code: ErrorCode; detail?: string }
   | { type: 'pong'; t: number };
 
@@ -541,6 +589,14 @@ export function parseClientMessage(text: string): ClientMessageParseResult {
       }
       return { ok: true, message: { type: 'setAppearance', appearance } };
     }
+
+    case 'claimAdReward':
+      // Rewarded-ads claim intent (AC-14): the id is opaque but bounded to 1–64 characters;
+      // everything else (flag, account, rate, replay, cooldown, grant) is the hub's job.
+      if (!isValidClaimId(frame.claimId)) {
+        return badMessage();
+      }
+      return { ok: true, message: { type: 'claimAdReward', claimId: frame.claimId } };
 
     case 'ping':
       // Diagnostic RTT echo: one finite number, nothing else (AC-23). A missing, string,
@@ -828,6 +884,124 @@ export function leaderboardUpdateMessage(snapshot: LeaderboardSnapshot): ServerM
 }
 
 /**
+ * Whether `value` is a canonical ISO-8601 UTC timestamp (AC-14): a string whose
+ * `toISOString()` round-trip is byte-identical. Date-only (`2026-11-28`), locale
+ * (`11/28/2026`), offset (`+01:00`) and invalid dates all fail. `null` is judged by the
+ * callers that allow it.
+ */
+function isCanonicalIsoUtc(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value;
+}
+
+/**
+ * Decodes one `AdRewardState` payload (AC-14): `lastClaimedAt`/`nextAvailableAt` are `null`
+ * or canonical ISO-8601 UTC strings, and `serverTime` is always canonical. Returns the pinned
+ * shape or `null` when any rule fails (a missing field, a non-string or a non-canonical
+ * value). Unknown extra fields are dropped, like every other codec here.
+ */
+export function parseAdRewardState(value: unknown): AdRewardState | null {
+  const frame = asJsonObject(value);
+  if (frame === null) {
+    return null;
+  }
+  const { lastClaimedAt, nextAvailableAt, serverTime } = frame;
+  if (lastClaimedAt !== null && !isCanonicalIsoUtc(lastClaimedAt)) {
+    return null;
+  }
+  if (nextAvailableAt !== null && !isCanonicalIsoUtc(nextAvailableAt)) {
+    return null;
+  }
+  if (!isCanonicalIsoUtc(serverTime)) {
+    return null;
+  }
+  return { lastClaimedAt, nextAvailableAt, serverTime };
+}
+
+/**
+ * Decodes one `AdReward` payload (AC-14): `lootboxes`/`keys` are integers `>= 0` and `coins`
+ * is a finite number `>= 0`. Returns the pinned shape or `null` when any bound fails.
+ */
+export function parseAdReward(value: unknown): AdReward | null {
+  const frame = asJsonObject(value);
+  if (frame === null) {
+    return null;
+  }
+  const { lootboxes, keys, coins } = frame;
+  if (
+    !isNonNegativeInteger(lootboxes) ||
+    !isNonNegativeInteger(keys) ||
+    !isNonNegativeFiniteNumber(coins)
+  ) {
+    return null;
+  }
+  return { lootboxes, keys, coins };
+}
+
+/** Defensive copy of one ad-reward state (fresh object, pinned key order). */
+export function copyAdRewardState(state: AdRewardState): AdRewardState {
+  return {
+    lastClaimedAt: state.lastClaimedAt,
+    nextAvailableAt: state.nextAvailableAt,
+    serverTime: state.serverTime,
+  };
+}
+
+/** Defensive copy of one ad reward (fresh object, pinned key order). */
+export function copyAdReward(reward: AdReward): AdReward {
+  return { lootboxes: reward.lootboxes, keys: reward.keys, coins: reward.coins };
+}
+
+/**
+ * Builds the wire `AdRewardState` from server clock values (AC-14/AC-15).
+ *
+ * Both output timestamps are canonical ISO-8601 UTC; `nextAvailableAt` is exactly the pinned
+ * 24 h cooldown after `lastClaimedAt` (or `null` before the first claim). The client uses
+ * `nextAvailableAt - serverTime` for the countdown, never its own clock.
+ */
+export function adRewardState(
+  lastClaimedAtMs: number | null,
+  serverTimeMs: number,
+): AdRewardState {
+  return {
+    lastClaimedAt: lastClaimedAtMs === null ? null : new Date(lastClaimedAtMs).toISOString(),
+    nextAvailableAt:
+      lastClaimedAtMs === null
+        ? null
+        : new Date(lastClaimedAtMs + AD_REWARD_COOLDOWN_MS).toISOString(),
+    serverTime: new Date(serverTimeMs).toISOString(),
+  };
+}
+
+/**
+ * Builds the server-only `adRewardClaimed` frame (AC-14/AC-16).
+ *
+ * The payload is re-validated through {@link parseAdReward} and {@link parseAdRewardState}
+ * and copied, so an invalid claim id, reward bound or timestamp (despite the static type)
+ * throws `TypeError` instead of reaching the wire. A replay of the latest claim builds the
+ * same shape with the persisted state and no second grant (AC-18).
+ */
+export function adRewardClaimedMessage(payload: AdRewardClaimed): ServerMessage {
+  const reward = parseAdReward(payload.reward);
+  const adReward = parseAdRewardState(payload.adReward);
+  if (!isValidClaimId(payload.claimId) || reward === null || adReward === null) {
+    throw new TypeError('invalid adRewardClaimed payload');
+  }
+  return { type: 'adRewardClaimed', claimId: payload.claimId, reward, adReward };
+}
+
+/** Builds a client `claimAdReward` message (1–64 character opaque claim id). */
+export function claimAdRewardMessage(claimId: string): ClientMessage {
+  if (!isValidClaimId(claimId)) {
+    throw new TypeError('invalid claimAdReward payload');
+  }
+  return { type: 'claimAdReward', claimId };
+}
+
+/**
  * The placement payload shared by `welcome` (join/resume) and `worldEntered` (a mover whose
  * next cube lands on a different server): identity, assignment and the full world state.
  */
@@ -882,6 +1056,7 @@ export interface Placement {
   economy?: EconomyState;
   upgrades?: UpgradeState;
   customization?: CustomizationState;
+  adReward?: AdRewardState;
 }
 
 /** The payload of a fresh-cube broadcast (`levelAdvanced`; `removedIds` is always empty). */
@@ -931,6 +1106,7 @@ function placementPayload(placement: Placement): Placement {
     ...(placement.economy ? { economy: copyEconomyState(placement.economy) } : {}),
     ...(placement.upgrades ? { upgrades: copyUpgradeState(placement.upgrades) } : {}),
     ...(placement.customization ? { customization: copyCustomizationState(placement.customization) } : {}),
+    ...(placement.adReward ? { adReward: copyAdRewardState(placement.adReward) } : {}),
   };
 }
 

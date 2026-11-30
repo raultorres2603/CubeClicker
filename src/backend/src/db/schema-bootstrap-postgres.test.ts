@@ -348,6 +348,8 @@ dbDescribe('schema bootstrap on PostgreSQL', () => {
         'user_economy.customization_version',
         'user_economy.last_seen_at',
         'user_economy.updated_at',
+        'user_economy.last_ad_reward_at',
+        'user_economy.last_ad_claim_id',
         'schema_migrations.applied_at',
       ];
 
@@ -376,6 +378,8 @@ dbDescribe('schema bootstrap on PostgreSQL', () => {
         column('user_economy', 'customization_version', 'integer', 'NO', '2'),
         column('user_economy', 'last_seen_at', 'timestamp with time zone', 'NO', 'now()'),
         column('user_economy', 'updated_at', 'timestamp with time zone', 'NO', 'now()'),
+        column('user_economy', 'last_ad_reward_at', 'timestamp with time zone', 'YES', null),
+        column('user_economy', 'last_ad_claim_id', 'text', 'YES', null),
         column('schema_migrations', 'applied_at', 'timestamp with time zone', 'NO', 'now()'),
       ]);
 
@@ -442,7 +446,9 @@ dbDescribe('schema bootstrap on PostgreSQL', () => {
                 keys,
                 parts,
                 appearance,
-                customization_version
+                customization_version,
+                last_ad_reward_at,
+                last_ad_claim_id
            FROM user_economy
           WHERE user_id = $1`,
         [user.id],
@@ -461,6 +467,8 @@ dbDescribe('schema bootstrap on PostgreSQL', () => {
           parts: {},
           appearance: {},
           customization_version: 2,
+          last_ad_reward_at: null,
+          last_ad_claim_id: null,
         },
       ]);
     }, 30_000);

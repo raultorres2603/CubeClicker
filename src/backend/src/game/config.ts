@@ -4,7 +4,8 @@
  * Pure environment parsing: the only input is the environment object handed in by the
  * caller (`process.env` at the composition root), so this module has no side effects and
  * is fully unit-testable. Values are pinned by spec § Pinned constants; env-configurable
- * values are `MAX_USERS_PER_SERVER` and `RECONNECT_GRACE_MS`, everything else is fixed.
+ * values are `MAX_USERS_PER_SERVER`, `RECONNECT_GRACE_MS` and `AD_REWARD_ENABLED`,
+ * everything else is fixed.
  */
 
 /** Pinned default capacity X (spec § 2, plan § Capacity analysis: X = 10). */
@@ -52,6 +53,12 @@ export interface GameConfig {
   maxMessageBytes: number;
   /** Maximum concurrently attached sockets (200). */
   maxConnections: number;
+  /**
+   * Rewarded-ads kill switch (`AD_REWARD_ENABLED`): default false, so the feature ships
+   * dark. Optional so existing config literals stay valid; the hub treats `=== true` as
+   * enabled and `loadGameConfig` always populates it (AC-1, AC-3).
+   */
+  adRewardEnabled?: boolean;
 }
 
 /**
@@ -84,6 +91,31 @@ function readInteger(
 }
 
 /**
+ * Reads the pinned `AD_REWARD_ENABLED` boolean env variable.
+ *
+ * `undefined` (not set) and the empty string read `false` — the intentional
+ * Render-dashboard safe default, so a missing or blank value ships the feature dark. Only
+ * the exact strings `true`/`1` (true) and `false`/`0` (false) are accepted; any other
+ * non-empty value is a startup failure naming the variable, per spec AC-1.
+ */
+function readBoolean(
+  env: Record<string, string | undefined>,
+  name: string,
+): boolean {
+  const raw = env[name];
+  if (raw === undefined || raw === '') {
+    return false;
+  }
+  if (raw === 'true' || raw === '1') {
+    return true;
+  }
+  if (raw === 'false' || raw === '0') {
+    return false;
+  }
+  throw new Error(`${name} must be one of true, false, 1 or 0; received "${raw}"`);
+}
+
+/**
  * Parses and validates the game configuration from an environment object.
  *
  * Throws (naming the variable) for a non-integer or out-of-range value, so startup fails
@@ -110,5 +142,6 @@ export function loadGameConfig(env: Record<string, string | undefined>): GameCon
     missedPongsLimit: WS_MISSED_PONGS_LIMIT,
     maxMessageBytes: MESSAGE_SIZE_CAP_BYTES,
     maxConnections: MAX_CONNECTIONS,
+    adRewardEnabled: readBoolean(env, 'AD_REWARD_ENABLED'),
   };
 }

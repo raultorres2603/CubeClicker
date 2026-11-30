@@ -37,6 +37,15 @@
  * `customization_version` (2) are unchanged: legacy v1/v2 rows normalize
  * exactly as before, v3 ids round-trip, and the SQL/schema stay identical
  * (AC-36).
+ *
+ * rewarded-ads-monetization T4 adds `findAdRewardState` and `claimAdReward`
+ * (migration 008: `last_ad_reward_at`, `last_ad_claim_id`). The claim applies
+ * the latest-claim-first rules shared by both implementations — only the
+ * persisted latest `claimId` is replayable, then the rolling 24 h cooldown,
+ * then one atomic conditional upsert — and one grant writes the coins,
+ * lootboxes, keys, claim timestamp/id and `economy_revision` together
+ * (AC-16, AC-18, AC-20, AC-33). The caller supplies the server clock value;
+ * no client timing or client amount is trusted.
  */
 
 import { roundCoins } from '../game/economy.js';
@@ -71,6 +80,52 @@ export interface EconomySnapshot {
   revision: number;
 }
 
+/** The persisted rewarded-ads claim state for one account (AC-15/AC-18). */
+export interface AdRewardRecord {
+  /** Epoch ms of the latest successful ad claim; `null` when the account never claimed. */
+  lastClaimedAtMs: number | null;
+}
+
+/**
+ * The grant one successful ad claim applies (AC-16).
+ *
+ * Structurally identical to the protocol's `AdReward`; it stays local so the
+ * repository does not depend on the wire contract.
+ */
+export interface AdRewardGrant {
+  lootboxes: number;
+  keys: number;
+  coins: number;
+}
+
+/**
+ * The side-effect-free classification of one claim attempt (AC-18/AC-20):
+ * latest-claim replay first, then the rolling cooldown, then grant.
+ */
+type AdClaimVerdict<TRow> =
+  | { kind: 'replay'; row: TRow; lastClaimedAtMs: number }
+  | { kind: 'cooldown'; nextAvailableAtMs: number }
+  | { kind: 'grant' };
+
+/**
+ * The outcome of {@link EconomyRepository.claimAdReward} (AC-16/AC-18/AC-20).
+ *
+ * `success` always carries the absolute post-write state; `replayed: true`
+ * means the requested id was the persisted latest claim and nothing was
+ * written. `cooldown` is side-effect free and carries the next availability
+ * derived from the persisted server-clock timestamp.
+ */
+export type ClaimAdRewardResult =
+  | {
+      kind: 'success';
+      replayed: boolean;
+      economy: EconomyState;
+      customization: CustomizationState;
+      revision: number;
+      lastClaimedAtMs: number;
+    }
+  | { kind: 'cooldown'; nextAvailableAtMs: number };
+
 export interface EconomyDb {
   query(
     text: string,
@@ -82,6 +137,21 @@ export interface EconomyRepository {
   findByUserId(userId: string): Promise<EconomyState | null>;
   /** Absolute totals plus the current revision, for seeding a join baseline. */
   findEconomySnapshot(userId: string): Promise<EconomySnapshot | null>;
+  /** The latest successful ad claim timestamp; `null` when never claimed (AC-15). */
+  findAdRewardState(userId: string): Promise<AdRewardRecord>;
+  /**
+   * Latest-claim replay, then the rolling cooldown, then one atomic grant (AC-18/AC-20).
+   *
+   * `nowMs` is the caller's server-clock value; the repository never reads a
+   * client-supplied time or amount.
+   */
+  claimAdReward(
+    userId: string,
+    claimId: string,
+    reward: AdRewardGrant,
+    cooldownMs: number,
+    nowMs: number,
+  ): Promise<ClaimAdRewardResult>;
   /** One atomic write that bumps `economy_revision` and returns the absolute result. */
   creditWithRevision(userId: string, delta: EconomyDelta): Promise<EconomySnapshot>;
   credit(userId: string, delta: EconomyDelta): Promise<EconomyState>;
@@ -153,6 +223,54 @@ interface StoredRow {
   lastSeenAt: number | null;
   /** Monotonic per-account write revision; bumped only by credit/purchase. */
   revision: number;
+  /** Server-clock epoch ms of the latest successful ad claim; `null` when never claimed. */
+  adRewardAtMs: number | null;
+  /** Opaque id of the latest successful ad claim; `null` when never claimed. */
+  adClaimId: string | null;
+}
+
+/**
+ * Carry the persisted ad claim fields through a write that does not touch them.
+ *
+ * Every in-memory write replaces the whole stored row, so each one must re-apply
+ * the current ad state; a fresh row starts with no claim.
+ */
+function copyAdClaimState(row: StoredRow | undefined): {
+  adRewardAtMs: number | null;
+  adClaimId: string | null;
+} {
+  return {
+    adRewardAtMs: row ? row.adRewardAtMs : null,
+    adClaimId: row ? row.adClaimId : null,
+  };
+}
+
+/**
+ * The shared latest-claim-first rules of AC-18/AC-20, evaluated before any write:
+ *
+ * 1. the requested id is replayable only while it is the persisted latest claim id;
+ * 2. any other id is refused while the server-clock cooldown is still running;
+ * 3. otherwise the attempt is grant-eligible.
+ *
+ * `read` adapts each implementation's row to the two persisted fields.
+ */
+function classifyAdClaim<TRow>(
+  row: TRow | null,
+  read: (row: TRow) => { lastClaimedAtMs: number | null; lastClaimId: string | null },
+  claimId: string,
+  cooldownMs: number,
+  nowMs: number,
+): AdClaimVerdict<TRow> {
+  if (row !== null) {
+    const { lastClaimedAtMs, lastClaimId } = read(row);
+    if (lastClaimId === claimId && lastClaimedAtMs !== null) {
+      return { kind: 'replay', row, lastClaimedAtMs };
+    }
+    if (lastClaimedAtMs !== null && nowMs < lastClaimedAtMs + cooldownMs) {
+      return { kind: 'cooldown', nextAvailableAtMs: lastClaimedAtMs + cooldownMs };
+    }
+  }
+  return { kind: 'grant' };
 }
 
 function copyCustomization(state: CustomizationState): CustomizationState {
@@ -201,6 +319,72 @@ export class InMemoryEconomyRepository implements EconomyRepository {
     return row ? { economy: { ...row.economy }, revision: row.revision } : null;
   }
 
+  async findAdRewardState(userId: string): Promise<AdRewardRecord> {
+    const row = this.store.get(userId);
+    return { lastClaimedAtMs: row ? row.adRewardAtMs : null };
+  }
+
+  async claimAdReward(
+    userId: string,
+    claimId: string,
+    reward: AdRewardGrant,
+    cooldownMs: number,
+    nowMs: number,
+  ): Promise<ClaimAdRewardResult> {
+    const existing = this.store.get(userId);
+    const verdict = classifyAdClaim(
+      existing ?? null,
+      (row) => ({ lastClaimedAtMs: row.adRewardAtMs, lastClaimId: row.adClaimId }),
+      claimId,
+      cooldownMs,
+      nowMs,
+    );
+    if (verdict.kind === 'cooldown') {
+      return { kind: 'cooldown', nextAvailableAtMs: verdict.nextAvailableAtMs };
+    }
+    if (verdict.kind === 'replay') {
+      return {
+        kind: 'success',
+        replayed: true,
+        economy: { ...verdict.row.economy },
+        customization: normalizeRead(verdict.row.customization),
+        revision: verdict.row.revision,
+        lastClaimedAtMs: verdict.lastClaimedAtMs,
+      };
+    }
+    // One synchronous mutation: the read above and this write cannot interleave in
+    // this process, so concurrent attempts cannot both grant (AC-18).
+    const baseCustomization = existing
+      ? normalizeRead(existing.customization)
+      : copyCustomization(ZERO_CUSTOMIZATION);
+    const economy: EconomyState = existing ? { ...existing.economy } : { ...ZERO };
+    economy.coins = roundCoins(economy.coins + reward.coins);
+    const customization: CustomizationState = {
+      lootboxes: baseCustomization.lootboxes + reward.lootboxes,
+      keys: baseCustomization.keys + reward.keys,
+      parts: { ...baseCustomization.parts },
+      appearance: { ...baseCustomization.appearance },
+    };
+    const revision = (existing?.revision ?? 0) + 1;
+    this.store.set(userId, {
+      economy,
+      upgrades: existing ? { ...existing.upgrades } : {},
+      customization: copyCustomization(customization),
+      lastSeenAt: existing ? existing.lastSeenAt : null,
+      revision,
+      adRewardAtMs: nowMs,
+      adClaimId: claimId,
+    });
+    return {
+      kind: 'success',
+      replayed: false,
+      economy: { ...economy },
+      customization: normalizeRead(customization),
+      revision,
+      lastClaimedAtMs: nowMs,
+    };
+  }
+
   async creditWithRevision(userId: string, delta: EconomyDelta): Promise<EconomySnapshot> {
     const existing = this.store.get(userId);
     const base = existing?.economy ?? { ...ZERO };
@@ -216,7 +400,14 @@ export class InMemoryEconomyRepository implements EconomyRepository {
       : { ...ZERO_CUSTOMIZATION, parts: {}, appearance: {} };
     const lastSeenAt = existing ? existing.lastSeenAt : null;
     const revision = (existing?.revision ?? 0) + 1;
-    this.store.set(userId, { economy: next, upgrades, customization, lastSeenAt, revision });
+    this.store.set(userId, {
+      economy: next,
+      upgrades,
+      customization,
+      lastSeenAt,
+      revision,
+      ...copyAdClaimState(existing),
+    });
     return { economy: { ...next }, revision };
   }
 
@@ -267,6 +458,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
       customization: copyCustomization(row.customization),
       lastSeenAt: row.lastSeenAt,
       revision,
+      ...copyAdClaimState(row),
     });
     return { economy: { ...nextEconomy }, upgrades: { ...nextUpgrades }, revision };
   }
@@ -285,6 +477,8 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: { ...ZERO_CUSTOMIZATION, parts: {}, appearance: {} },
         lastSeenAt: null,
         revision: 0,
+        adRewardAtMs: null,
+        adClaimId: null,
       };
       this.store.set(userId, {
         economy: { ...base.economy },
@@ -292,6 +486,8 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(base.customization),
         lastSeenAt: nowMs,
         revision: base.revision,
+        adRewardAtMs: base.adRewardAtMs,
+        adClaimId: base.adClaimId,
       });
       return true;
     }
@@ -303,6 +499,8 @@ export class InMemoryEconomyRepository implements EconomyRepository {
           customization: { ...ZERO_CUSTOMIZATION, parts: {}, appearance: {} },
           lastSeenAt: nowMs,
           revision: 0,
+          adRewardAtMs: null,
+          adClaimId: null,
         });
         return true;
       }
@@ -315,6 +513,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(row.customization),
         lastSeenAt: nowMs,
         revision: row.revision,
+        ...copyAdClaimState(row),
       });
       return true;
     }
@@ -347,6 +546,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(nextCustom),
         lastSeenAt: existing.lastSeenAt,
         revision: existing.revision,
+        ...copyAdClaimState(existing),
       });
     } else {
       this.store.set(userId, {
@@ -355,6 +555,8 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(nextCustom),
         lastSeenAt: null,
         revision: 0,
+        adRewardAtMs: null,
+        adClaimId: null,
       });
     }
     return normalizeRead(nextCustom);
@@ -389,6 +591,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(nextCustom),
         lastSeenAt: existing.lastSeenAt,
         revision: existing.revision,
+        ...copyAdClaimState(existing),
       });
     } else {
       this.store.set(userId, {
@@ -397,6 +600,8 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(nextCustom),
         lastSeenAt: null,
         revision: 0,
+        adRewardAtMs: null,
+        adClaimId: null,
       });
     }
     return { state: normalizeRead(nextCustom) };
@@ -423,6 +628,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(nextCustom),
         lastSeenAt: existing.lastSeenAt,
         revision: existing.revision,
+        ...copyAdClaimState(existing),
       });
     } else {
       this.store.set(userId, {
@@ -431,6 +637,8 @@ export class InMemoryEconomyRepository implements EconomyRepository {
         customization: copyCustomization(nextCustom),
         lastSeenAt: null,
         revision: 0,
+        adRewardAtMs: null,
+        adClaimId: null,
       });
     }
     return normalizeRead(nextCustom);
@@ -465,6 +673,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
       customization: copyCustomization(nextCustom),
       lastSeenAt: existing ? existing.lastSeenAt : null,
       revision: existing ? existing.revision : 0,
+      ...copyAdClaimState(existing),
     });
     return { state: normalizeRead(nextCustom), duplicate };
   }
@@ -496,6 +705,7 @@ export class InMemoryEconomyRepository implements EconomyRepository {
       customization: copyCustomization(nextCustom),
       lastSeenAt: existing ? existing.lastSeenAt : null,
       revision: existing ? existing.revision : 0,
+      ...copyAdClaimState(existing),
     });
     return normalizeRead(nextCustom);
   }
@@ -503,6 +713,58 @@ export class InMemoryEconomyRepository implements EconomyRepository {
 
 export interface PgEconomyRepositoryOptions {
   now?: () => number;
+}
+
+/**
+ * The claim precheck/carry read: the absolute economy, inventory, revision and the
+ * two persisted ad claim fields, so a replay can return the state without a second read.
+ */
+const AD_CLAIM_READ_SQL = `SELECT coins, clicks, faces_destroyed, cubes_destroyed,
+        lootboxes, keys, parts, appearance, economy_revision,
+        last_ad_reward_at, last_ad_claim_id
+ FROM user_economy WHERE user_id = $1`;
+
+/**
+ * The AC-16 grant: one conditional upsert. The conflict branch refuses the write
+ * when the requested id is already the latest claim (same-id race) or while the
+ * server-clock cooldown is still running, so exactly one of two concurrent claims
+ * can grant. `$5` is the caller's server time in epoch ms, `$6` the claim id and
+ * `$7` the cooldown in ms; all values stay parameterized.
+ */
+const AD_CLAIM_GRANT_SQL = `INSERT INTO user_economy
+   (user_id, coins, lootboxes, keys, last_ad_reward_at, last_ad_claim_id, economy_revision)
+ VALUES ($1, $2, $3, $4, to_timestamp($5 / 1000.0), $6, 1)
+ ON CONFLICT (user_id) DO UPDATE SET
+   coins = user_economy.coins + EXCLUDED.coins,
+   lootboxes = user_economy.lootboxes + EXCLUDED.lootboxes,
+   keys = user_economy.keys + EXCLUDED.keys,
+   last_ad_reward_at = EXCLUDED.last_ad_reward_at,
+   last_ad_claim_id = EXCLUDED.last_ad_claim_id,
+   economy_revision = user_economy.economy_revision + 1,
+   updated_at = now()
+ WHERE user_economy.last_ad_claim_id IS DISTINCT FROM $6
+   AND (
+     user_economy.last_ad_reward_at IS NULL
+     OR user_economy.last_ad_reward_at <=
+        to_timestamp($5 / 1000.0) - ($7::bigint * interval '1 millisecond')
+   )
+ RETURNING coins, clicks, faces_destroyed, cubes_destroyed,
+           lootboxes, keys, parts, appearance, economy_revision, last_ad_reward_at`;
+
+/** One success-shaped claim result built from an absolute `user_economy` row. */
+function pgAdClaimSuccess(
+  row: Record<string, unknown>,
+  replayed: boolean,
+  lastClaimedAtMs: number,
+): ClaimAdRewardResult {
+  return {
+    kind: 'success',
+    replayed,
+    economy: rowToEconomy(row),
+    customization: rowToCustomization(row),
+    revision: rowToRevision(row),
+    lastClaimedAtMs,
+  };
 }
 
 function rowToEconomy(row: Record<string, unknown>): EconomyState {
@@ -600,6 +862,17 @@ function toEpochMsOrNull(value: unknown): number | null {
   return null;
 }
 
+/** The two persisted ad claim fields of one `user_economy` row. */
+function pgAdClaimState(row: Record<string, unknown>): {
+  lastClaimedAtMs: number | null;
+  lastClaimId: string | null;
+} {
+  return {
+    lastClaimedAtMs: toEpochMsOrNull(row.last_ad_reward_at),
+    lastClaimId: typeof row.last_ad_claim_id === 'string' ? row.last_ad_claim_id : null,
+  };
+}
+
 export class PgEconomyRepository implements EconomyRepository {
   private readonly db: EconomyDb;
   private readonly now: () => number;
@@ -626,6 +899,72 @@ export class PgEconomyRepository implements EconomyRepository {
     );
     const row = result.rows[0];
     return row ? { economy: rowToEconomy(row), revision: rowToRevision(row) } : null;
+  }
+
+  async findAdRewardState(userId: string): Promise<AdRewardRecord> {
+    const result = await this.db.query(
+      'SELECT last_ad_reward_at FROM user_economy WHERE user_id = $1',
+      [userId],
+    );
+    const row = result.rows[0];
+    return { lastClaimedAtMs: row ? toEpochMsOrNull(row.last_ad_reward_at) : null };
+  }
+
+  async claimAdReward(
+    userId: string,
+    claimId: string,
+    reward: AdRewardGrant,
+    cooldownMs: number,
+    nowMs: number,
+  ): Promise<ClaimAdRewardResult> {
+    const initial = await this.db.query(AD_CLAIM_READ_SQL, [userId]);
+    const existing = initial.rows[0];
+    const verdict = classifyAdClaim(
+      existing ?? null,
+      pgAdClaimState,
+      claimId,
+      cooldownMs,
+      nowMs,
+    );
+    if (verdict.kind === 'cooldown') {
+      return { kind: 'cooldown', nextAvailableAtMs: verdict.nextAvailableAtMs };
+    }
+    if (verdict.kind === 'replay') {
+      return pgAdClaimSuccess(verdict.row, true, verdict.lastClaimedAtMs);
+    }
+    const granted = await this.db.query(AD_CLAIM_GRANT_SQL, [
+      userId,
+      reward.coins,
+      reward.lootboxes,
+      reward.keys,
+      nowMs,
+      claimId,
+      cooldownMs,
+    ]);
+    const grantedRow = granted.rows[0];
+    if (grantedRow) {
+      return pgAdClaimSuccess(grantedRow, false, nowMs);
+    }
+    // The conditional upsert wrote nothing: either a concurrent claim for this
+    // account committed first, or the same claim id was committed by twin retry.
+    // Re-read the committed state and classify it; only an unresolved state throws.
+    const reread = await this.db.query(AD_CLAIM_READ_SQL, [userId]);
+    const rereadVerdict = classifyAdClaim(
+      reread.rows[0] ?? null,
+      pgAdClaimState,
+      claimId,
+      cooldownMs,
+      nowMs,
+    );
+    if (rereadVerdict.kind === 'cooldown') {
+      return { kind: 'cooldown', nextAvailableAtMs: rereadVerdict.nextAvailableAtMs };
+    }
+    if (rereadVerdict.kind === 'replay') {
+      return pgAdClaimSuccess(rereadVerdict.row, true, rereadVerdict.lastClaimedAtMs);
+    }
+    throw new Error(
+      'ad claim upsert returned no row and the state is neither a replay nor a cooldown',
+    );
   }
 
   async creditWithRevision(userId: string, delta: EconomyDelta): Promise<EconomySnapshot> {

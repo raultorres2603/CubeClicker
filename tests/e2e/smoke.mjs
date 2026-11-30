@@ -53,6 +53,11 @@
 //      match the report's raw byte counts
 //  13. prod `/assets/missing.js` → 404 (never the shell); prod `/missing/route` → the gzip
 //      SPA shell with `cache-control: no-cache`
+//  14. prod `/ads.txt` → 200 `text/plain` with a non-empty body, and the six static legal/info
+//      pages (`/privacy.html`, `/cookies.html`, `/terms.html`, `/about.html`,
+//      `/how-to-play.html`, `/help.html`) → 200 `text/html` with their pinned heading and no
+//      `id="root"` (AC-23/AC-24). These checks fetch bytes only; the smoke never executes the
+//      AdSense script and never makes an ad request (AC-28).
 //
 // Checks 4–8 exercise the multiplayer hub. `compose.smoke.yaml` pins
 // `MAX_USERS_PER_SERVER=2` and `RECONNECT_GRACE_MS=1000` for the smoke-run backend so the
@@ -121,6 +126,20 @@ const AUTH_SETTLE_MS = 1500;
 const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 /** First two bytes of a gzip stream (`Content-Encoding: gzip` body proof). */
 const GZIP_MAGIC = [0x1f, 0x8b];
+/**
+ * Static delivery contract (AC-23/AC-24): the six legal/info pages served from `public/`.
+ * Each page's pinned first heading proves the real static file wins over the SPA fallback
+ * (the fallback also answers 200 `text/html` but carries `id="root"`). The smoke fetches
+ * bytes only; it never executes the AdSense script or requests an ad.
+ */
+const STATIC_PAGES = [
+  { path: '/privacy.html', name: 'privacy', heading: '<h1>Privacy</h1>' },
+  { path: '/cookies.html', name: 'cookies', heading: '<h1>Cookies</h1>' },
+  { path: '/terms.html', name: 'terms', heading: '<h1>Terms of service</h1>' },
+  { path: '/about.html', name: 'about', heading: '<h1>About CubeClicker</h1>' },
+  { path: '/how-to-play.html', name: 'how-to-play', heading: '<h1>How to play</h1>' },
+  { path: '/help.html', name: 'help', heading: '<h1>Reward not confirmed — what to do</h1>' },
+];
 const results = [];
 
 function record(ok, label, detail = '') {
@@ -211,6 +230,11 @@ function headerValue(headers, name) {
     return value.join(', ');
   }
   return value ?? '';
+}
+
+/** The lowercase media type of a `content-type` value (`text/plain; charset=utf-8` → `text/plain`). */
+function mediaType(contentType) {
+  return contentType.split(';')[0].trim().toLowerCase();
 }
 
 /**
@@ -550,9 +574,100 @@ async function checkProdSpaFallback() {
   );
 }
 
+/**
+ * `/ads.txt` is the real static file (AC-23): 200 `text/plain`, a non-empty body, and never
+ * the SPA shell. The check reads response bytes only — no script runs and no ad is requested.
+ */
+async function checkProdAdsTxt() {
+  const url = PROD_FRONTEND_URL + '/ads.txt';
+  const label = `prod ${url} serves ads.txt as text/plain and never the app shell`;
+  const problems = [];
+  let body = '';
+
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (response.status !== 200) {
+      problems.push(`expected 200, got ${response.status}`);
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (mediaType(contentType) !== 'text/plain') {
+      problems.push(`expected text/plain content-type, got ${JSON.stringify(contentType)}`);
+    }
+    body = await response.text();
+  } catch (error) {
+    record(false, label, problemText(error));
+    return;
+  }
+
+  if (body.trim() === '') {
+    problems.push('expected a non-empty ads.txt body, got an empty response');
+  }
+  if (body.includes('id="root"') || /<!doctype\s+html/i.test(body)) {
+    problems.push(
+      `expected ads.txt content, got the SPA shell: ${JSON.stringify(body.slice(0, 80))}`,
+    );
+  }
+
+  record(
+    problems.length === 0,
+    label,
+    problems.length === 0 ? `status 200; text/plain; ${Buffer.byteLength(body)} B` : problems.join('; '),
+  );
+}
+
+/**
+ * One static legal/info page (AC-24): 200 `text/html`, the pinned first heading, and no
+ * `id="root"` — so a route that fell back to the SPA shell can never pass. Byte fetch only.
+ */
+async function checkProdStaticPage(page) {
+  const url = PROD_FRONTEND_URL + page.path;
+  const label = `prod ${url} serves the ${page.name} page as text/html and never the app shell`;
+  const problems = [];
+  let body = '';
+
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (response.status !== 200) {
+      problems.push(`expected 200, got ${response.status}`);
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (mediaType(contentType) !== 'text/html') {
+      problems.push(`expected text/html content-type, got ${JSON.stringify(contentType)}`);
+    }
+    body = await response.text();
+  } catch (error) {
+    record(false, label, problemText(error));
+    return;
+  }
+
+  if (body.includes('id="root"')) {
+    problems.push('expected the static page, got the SPA shell');
+  }
+  if (!body.includes(page.heading)) {
+    problems.push(
+      `expected ${JSON.stringify(page.heading)} in the body, got ${JSON.stringify(body.slice(0, 80))}`,
+    );
+  }
+
+  record(
+    problems.length === 0,
+    label,
+    problems.length === 0 ? `status 200; text/html; ${page.heading}` : problems.join('; '),
+  );
+}
+
+/** `/ads.txt` plus the six legal/info pages from the prod image (AC-23/AC-24). */
+async function checkProdStaticAssets() {
+  await checkProdAdsTxt();
+  for (const page of STATIC_PAGES) {
+    await checkProdStaticPage(page);
+  }
+}
+
 /** Runs the prod delivery checks after readiness and the served report resolve the entry. */
 async function checkProdDelivery() {
   await checkProdFrontendReady();
+  await checkProdStaticAssets();
   const report = await checkProdBundleReport();
 
   if (report === null) {

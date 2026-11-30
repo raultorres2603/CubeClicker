@@ -271,7 +271,7 @@ dbDescribe('schema contract catalog equivalence on PostgreSQL', () => {
   });
 
   it('produces identical normalized columns', () => {
-    expect(fromSchemaFile.columns).toHaveLength(37);
+    expect(fromSchemaFile.columns).toHaveLength(39);
     expect(fromContractDdl.columns).toEqual(fromSchemaFile.columns);
 
     expect(fromSchemaFile.columns.find((column) => column.column_name === 'id')).toEqual({
@@ -324,6 +324,35 @@ dbDescribe('schema contract catalog equivalence on PostgreSQL', () => {
       column_default: '2',
       numeric_precision: 32,
       numeric_scale: 0,
+    });
+    expect(
+      fromSchemaFile.columns.find(
+        (column) =>
+          column.table_name === 'user_economy' &&
+          column.column_name === 'last_ad_reward_at',
+      ),
+    ).toEqual({
+      table_name: 'user_economy',
+      column_name: 'last_ad_reward_at',
+      data_type: 'timestamp with time zone',
+      is_nullable: 'YES',
+      column_default: null,
+      numeric_precision: null,
+      numeric_scale: null,
+    });
+    expect(
+      fromSchemaFile.columns.find(
+        (column) =>
+          column.table_name === 'user_economy' && column.column_name === 'last_ad_claim_id',
+      ),
+    ).toEqual({
+      table_name: 'user_economy',
+      column_name: 'last_ad_claim_id',
+      data_type: 'text',
+      is_nullable: 'YES',
+      column_default: null,
+      numeric_precision: null,
+      numeric_scale: null,
     });
     expect(
       fromSchemaFile.columns.find(

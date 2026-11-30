@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 
+import { createAdSenseAdProvider } from './ads/adsense';
+import { loadAdsConfig, type AdsConfig, type AdsConfigEnv } from './ads/config';
+import { createFakeAdProvider } from './ads/fake-provider';
+import { createAdMetrics } from './ads/metrics';
+import type { AdProvider } from './ads/provider';
 import { createAuthApi, type AuthApi } from './auth/api';
 import { createAuthStore, type AuthStore } from './auth/store';
 import type { EngineSnapshot } from './game/engine';
@@ -12,7 +17,9 @@ import { createTransport } from './multiplayer/transport';
 import { ActivityFeed } from './ui/ActivityFeed';
 import { ConnectionBanner } from './ui/ConnectionBanner';
 import { CustomizationToggle } from './ui/CustomizationToggle';
+import { DeferredFreeLootboxPanel } from './ui/DeferredFreeLootboxPanel';
 import { DeferredSpaceshipCustomizationPanel } from './ui/DeferredSpaceshipCustomizationPanel';
+import { FreeLootboxToggle } from './ui/FreeLootboxToggle';
 import { GameCanvas } from './ui/GameCanvas';
 import { HUD_BLINK_MS, Hud, type HudCoinPop } from './ui/Hud';
 import { Leaderboard } from './ui/Leaderboard';
@@ -334,6 +341,45 @@ function isAuthStore(value: unknown): value is AuthStore {
   return typeof store.login === 'function' && typeof store.register === 'function';
 }
 
+/**
+ * Resolves the build-time ads configuration once per mounted shell (T11).
+ *
+ * Vite inlines `import.meta.env` at build time, so this is a pure synchronous read; a
+ * misconfigured build (for example `VITE_ADS_ENABLED=true` without a valid
+ * `VITE_ADSENSE_CLIENT`) throws here, which the build's `ads.txt`/config gates catch
+ * before deployment. The shipped default is dark: no `VITE_*` value set means
+ * `{ enabled: false, client: null, provider: 'fake', supportUrl: null }`.
+ */
+export function resolveAdsConfig(): AdsConfig {
+  return loadAdsConfig(import.meta.env as unknown as AdsConfigEnv, {
+    dev: import.meta.env.DEV,
+  });
+}
+
+/**
+ * Creates the configured rewarded-ad provider (T11).
+ *
+ * The provider is the only object that can insert the external AdSense script and it is
+ * created only when ads are enabled. Both adapters receive the session's
+ * `setAdInterruption`, so `beforeAd`/`afterAd` freeze and resume gameplay (AC-12). A
+ * disabled config or a missing publisher ID falls back to the deterministic fake: no
+ * script is ever loaded while dark, and a production build with ads enabled is rejected
+ * earlier by `loadAdsConfig`.
+ */
+export function createConfiguredAdProvider(
+  config: AdsConfig,
+  session: Pick<OnlineGameSession, 'setAdInterruption'>,
+  dev: boolean,
+): AdProvider {
+  const onInterruption = (active: boolean): void => {
+    session.setAdInterruption?.(active);
+  };
+  if (config.enabled && config.provider === 'adsense' && config.client !== null) {
+    return createAdSenseAdProvider({ client: config.client, dev, onInterruption });
+  }
+  return createFakeAdProvider({ onInterruption });
+}
+
 export function App(props: Record<string, unknown> = {}): ReactElement {
   const { session: injectedSession, ...rest } = props as { session?: OnlineGameSession } & Record<string, unknown>;
 
@@ -385,6 +431,8 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
     spectate,
     mode = 'guest',
     pendingLootboxOpen = false,
+    adReward: serverAdReward = null,
+    adClaim,
   } = useSyncExternalStore(
     session.subscribeMultiplayer,
     session.getMultiplayerSnapshot,
@@ -392,6 +440,27 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
   );
   const gateState = useSyncExternalStore(gate.subscribe, gate.getSnapshot, gate.getSnapshot);
   const welcomed = world.serverId > 0;
+
+  // Rewarded ads (T11): resolved once per shell. Ads stay dark unless the build opted in,
+  // and no provider/script exists in that case (AC-2). The recorder is shared by the panel
+  // and the dev overlay (AC-26).
+  const [adsConfig] = useState<AdsConfig>(resolveAdsConfig);
+  const [adProvider] = useState<AdProvider | null>(() =>
+    adsConfig.enabled
+      ? createConfiguredAdProvider(adsConfig, session, import.meta.env.DEV)
+      : null,
+  );
+  const [adMetrics] = useState(() => createAdMetrics());
+  const [freeLootboxOpen, setFreeLootboxOpen] = useState(false);
+
+  const adReward = serverAdReward ?? null;
+  // Guests may open the sign-in gate; an account only sees the entry when the server
+  // placement carried `adReward`, so a frontend/backend flag mismatch fails closed (AC-34).
+  const freeLootboxEligible =
+    adsConfig.enabled &&
+    adProvider !== null &&
+    welcomed &&
+    (mode === 'guest' || (mode === 'account' && adReward !== null));
 
   const [hudMinimized, setHudMinimized] = useState(false);
 
@@ -546,7 +615,9 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
         aria-hidden="true"
         data-reduced-motion={snapshot.reducedMotion ? 'true' : 'false'}
       />
-      {isPerfOverlayEnabled() ? <PerfOverlay session={session} /> : null}
+      {isPerfOverlayEnabled() ? (
+        <PerfOverlay session={session} adMetrics={adMetrics} />
+      ) : null}
       {welcomed ? (
         <Hud
           stats={snapshot.stats}
@@ -557,6 +628,7 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
           minimized={hudMinimized}
           blinking={hudBlinking}
           coinPops={coinPops}
+          supportUrl={adsConfig.supportUrl}
           onToggleMinimize={() => setHudMinimized((value) => !value)}
         />
       ) : (
@@ -621,6 +693,30 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
           onEquip={session.equipPart}
           onUnequip={(slotId) => session.unequipPart?.(slotId)}
           onDismissReveal={() => session.dismissLootboxReveal?.()}
+        />
+      ) : null}
+      {freeLootboxEligible ? (
+        <FreeLootboxToggle
+          open={freeLootboxOpen}
+          onToggle={() => setFreeLootboxOpen((value) => !value)}
+        />
+      ) : null}
+      {adsConfig.enabled && adProvider !== null && freeLootboxOpen ? (
+        <DeferredFreeLootboxPanel
+          mode={mode}
+          adReward={adReward}
+          adClaim={adClaim}
+          adsConfig={adsConfig}
+          adProvider={adProvider}
+          metrics={adMetrics}
+          supportUrl={adsConfig.supportUrl}
+          reducedMotion={snapshot.reducedMotion}
+          unavailableReason={mode === 'account' && adReward === null ? 'flag' : undefined}
+          onClaim={(claimId) => {
+            session.claimAdReward?.(claimId);
+          }}
+          onSignIn={gate.backToLogin}
+          onClose={() => setFreeLootboxOpen(false)}
         />
       ) : null}
       {gateState.view === 'menu' ? (

@@ -602,6 +602,7 @@ main > section[data-blinking="true"] {
 .hud-panel,
 .upgrades-panel,
 .customization-panel,
+.free-lootbox-panel,
 .activity-feed,
 .leaderboard,
 .user-panel .users-list,
@@ -636,6 +637,7 @@ main > section {
 .hud-panel::before,
 .upgrades-panel::before,
 .customization-panel::before,
+.free-lootbox-panel::before,
 .activity-feed::before,
 .leaderboard::before,
 .user-panel .users-list::before,
@@ -658,6 +660,7 @@ main > section::before {
 .hud-panel::after,
 .upgrades-panel::after,
 .customization-panel::after,
+.free-lootbox-panel::after,
 .activity-feed::after,
 .leaderboard::after,
 .user-panel .users-list::after,
@@ -974,6 +977,322 @@ main > section::after {
   content: '+';
 }
 
+/* ---------------------------------------------------------------------------------------
+ * Free lootbox (rewarded ads; spec AC-4, AC-5, AC-22, AC-30). The panel joins the shared
+ * Neon Forge frame above; these rules own the bottom-centre placement, the 44 px toggle and
+ * the compact disclosure layout. `game-view.css` owns the focus rings and motion switches.
+ * ------------------------------------------------------------------------------------- */
+
+.free-lootbox-toggle {
+  position: absolute;
+  right: 0;
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  width: max-content;
+  min-height: 44px;
+  margin-inline: auto;
+  padding: 0.45rem 0.95rem;
+  border: 1px solid var(--gf-rim);
+  border-radius: var(--gf-radius-control);
+  background: var(--gf-surface-raised);
+  color: var(--gf-text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    filter 0.15s ease;
+  z-index: 22;
+}
+
+.free-lootbox-toggle:hover {
+  border-color: var(--gf-rim-strong);
+  filter: brightness(1.08);
+}
+
+.free-lootbox-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/*
+ * Non-modal panel: no scrim, no fixed overlay and no focus trap. It overrides every
+ * inherited `main > section` placement so the HUD chrome never moves it, and keeps the
+ * 26 rem cap with 70 vh scrolling for the 50-row disclosure.
+ */
+.free-lootbox-panel {
+  position: absolute;
+  top: auto;
+  right: 0;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: min(26rem, calc(100vw - 2rem));
+  max-width: min(26rem, calc(100vw - 2rem));
+  max-height: min(70vh, 36rem);
+  margin-inline: auto;
+  padding: 0.85rem 1rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  pointer-events: auto;
+  z-index: 22;
+}
+
+.free-lootbox-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+}
+
+.free-lootbox-title {
+  margin: 0;
+  color: var(--gf-text);
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The required placement label: a compact outlined `Ad` chip. */
+.free-lootbox-ad-label {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--gf-rim);
+  border-radius: 0.3rem;
+  color: var(--gf-rim-strong);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.free-lootbox-close {
+  margin-left: auto;
+}
+
+.free-lootbox-close,
+.free-lootbox-secondary {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--gf-rim);
+  border-radius: var(--gf-radius-control);
+  background: var(--gf-surface-raised);
+  color: var(--gf-text);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    filter 0.15s ease;
+}
+
+.free-lootbox-close:hover,
+.free-lootbox-secondary:hover:not(:disabled) {
+  border-color: var(--gf-rim-strong);
+  filter: brightness(1.08);
+}
+
+.free-lootbox-close:disabled,
+.free-lootbox-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.free-lootbox-reward {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  margin: 0;
+  padding: 0;
+  color: var(--gf-gold);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+
+.free-lootbox-odds,
+.free-lootbox-per-part,
+.free-lootbox-lootable,
+.free-lootbox-policy,
+.free-lootbox-action-copy,
+.free-lootbox-countdown,
+.free-lootbox-notice,
+.free-lootbox-pending,
+.free-lootbox-unavailable,
+.free-lootbox-help-copy,
+.free-lootbox-standard-note,
+.free-lootbox-page-info,
+.free-lootbox-guest-copy,
+.free-lootbox-privacy-choices {
+  margin: 0;
+}
+
+.free-lootbox-countdown {
+  color: var(--gf-rim-strong);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.free-lootbox-policy,
+.free-lootbox-standard-note {
+  color: var(--gf-text-muted);
+  font-size: 0.85rem;
+}
+
+.free-lootbox-notice,
+.free-lootbox-unavailable,
+.free-lootbox-help-title {
+  color: var(--gf-amber);
+  font-weight: 800;
+}
+
+.free-lootbox-help {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgba(255, 179, 92, 0.4);
+}
+
+.free-lootbox-status {
+  margin: 0;
+  color: var(--gf-success);
+  font-weight: 800;
+}
+
+.free-lootbox-pending {
+  color: var(--gf-text-muted);
+  font-size: 0.85rem;
+}
+
+.free-lootbox-guest,
+.free-lootbox-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.free-lootbox-prompt p {
+  margin: 0;
+}
+
+.free-lootbox-watch,
+.free-lootbox-sign-in {
+  width: 100%;
+}
+
+.free-lootbox-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.free-lootbox-rewards-toggle {
+  width: 100%;
+}
+
+.free-lootbox-reward-list {
+  max-height: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid rgba(124, 246, 255, 0.22);
+  border-radius: var(--gf-radius-control);
+  list-style: none;
+}
+
+.free-lootbox-reward-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid rgba(124, 246, 255, 0.12);
+  font-size: 0.8rem;
+}
+
+.free-lootbox-reward-row:last-child {
+  border-bottom: none;
+}
+
+.free-lootbox-reward-id {
+  color: var(--gf-text-muted);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 0.72rem;
+}
+
+.free-lootbox-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.free-lootbox-page-info {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.free-lootbox-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(124, 246, 255, 0.18);
+  font-size: 0.8rem;
+}
+
+.free-lootbox-legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.free-lootbox-links a,
+.free-lootbox-help a {
+  color: var(--gf-rim-strong);
+  text-underline-offset: 0.2em;
+}
+
+.free-lootbox-support {
+  color: var(--gf-gold);
+  font-weight: 700;
+}
+
+.free-lootbox-panel-status,
+.free-lootbox-panel-error {
+  color: var(--gf-text-muted);
+}
+
+.free-lootbox-panel-error {
+  color: var(--gf-danger);
+}
+
+/* Session reduced-motion preference (the panel prop) disables its own transitions. */
+.free-lootbox-panel[data-reduced-motion='true'],
+.free-lootbox-panel[data-reduced-motion='true'] button,
+.free-lootbox-panel[data-reduced-motion='true'] a {
+  transition: none;
+  animation: none;
+}
+
 /* Reduced motion: every new press transition and the accepted HUD motion is off. */
 @media (prefers-reduced-motion: reduce) {
   main > section,
@@ -986,7 +1305,8 @@ main > section::after {
   .user-panel > button,
   .connection-banner button,
   .customization-equip,
-  .customization-unequip {
+  .customization-unequip,
+  .free-lootbox-toggle {
     transition: none;
     animation: none;
   }

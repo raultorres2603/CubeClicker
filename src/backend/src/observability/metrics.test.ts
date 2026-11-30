@@ -14,6 +14,7 @@ import {
 } from './metrics.js';
 
 const EXPECTED_METRICS = [
+  'cubeclicker_ad_claims_total',
   'cubeclicker_db_pool_idle',
   'cubeclicker_db_pool_total',
   'cubeclicker_db_pool_waiting',
@@ -57,10 +58,10 @@ function metricBlock(rendered: string, name: string): string {
 }
 
 describe('metrics catalog', () => {
-  it('pins exactly the 30 catalog metric names', () => {
+  it('pins exactly the 31 catalog metric names', () => {
     const names = Object.keys(METRIC_DEFINITIONS).sort();
     expect(names).toEqual(EXPECTED_METRICS);
-    expect(names).toHaveLength(30);
+    expect(names).toHaveLength(31);
   });
 
   it('only declares the bounded catalog label names', () => {
@@ -99,6 +100,7 @@ describe('metrics catalog', () => {
         'equipPart',
         'unequipPart',
         'setAppearance',
+        'claimAdReward',
         'ping',
         'leave',
         'invalid',
@@ -124,6 +126,7 @@ describe('metrics catalog', () => {
         'lootboxOpened',
         'activityEvent',
         'leaderboardUpdate',
+        'adRewardClaimed',
         'error',
         'pong',
       ],
@@ -147,6 +150,7 @@ describe('metrics catalog', () => {
         'lootboxOpened',
         'activityEvent',
         'leaderboardUpdate',
+        'adRewardClaimed',
         'error',
         'pong',
       ],
@@ -159,6 +163,18 @@ describe('metrics catalog', () => {
     });
     expect(METRIC_DEFINITIONS.cubeclicker_shutdown_total.labels).toEqual({
       signal: ['SIGTERM', 'SIGINT'],
+    });
+    expect(METRIC_DEFINITIONS.cubeclicker_ad_claims_total.labels).toEqual({
+      result: [
+        'success',
+        'replay',
+        'cooldown',
+        'unavailable',
+        'rate_limited',
+        'unauthenticated',
+        'not_joined',
+        'error',
+      ],
     });
   });
 
@@ -199,7 +215,9 @@ describe('escapeLabelValue', () => {
 describe('metrics registry', () => {
   it('renders a fresh registry with zero-valued samples', () => {
     expect(createMetrics().render()).toBe(
-      `# HELP cubeclicker_db_pool_idle Postgres pool idle connections at scrape.
+      `# HELP cubeclicker_ad_claims_total Rewarded ad claims handled, by result.
+# TYPE cubeclicker_ad_claims_total counter
+# HELP cubeclicker_db_pool_idle Postgres pool idle connections at scrape.
 # TYPE cubeclicker_db_pool_idle gauge
 cubeclicker_db_pool_idle 0
 # HELP cubeclicker_db_pool_total Postgres pool total connections at scrape.
@@ -540,6 +558,45 @@ describe('metrics validation', () => {
     );
   });
 
+  it('rejects a claimId label on the ad claim counter and creates no series', () => {
+    const metrics = createMetrics();
+    expect(() =>
+      metrics.inc('cubeclicker_ad_claims_total', {
+        result: 'success',
+        claimId: 'claim-1',
+      }),
+    ).toThrowError(
+      new Error('Metric "cubeclicker_ad_claims_total" has no label "claimId"'),
+    );
+    expect(metricBlock(metrics.render(), 'cubeclicker_ad_claims_total')).toBe(
+      '# HELP cubeclicker_ad_claims_total Rewarded ad claims handled, by result.\n' +
+        '# TYPE cubeclicker_ad_claims_total counter\n',
+    );
+  });
+
+  it('keeps codec-invalid claims on the invalid received counter only', () => {
+    const metrics = createMetrics();
+    expect(() =>
+      metrics.inc('cubeclicker_ad_claims_total', { result: 'invalid' }),
+    ).toThrowError(
+      new Error(
+        'Metric "cubeclicker_ad_claims_total" label "result" has invalid value "invalid"',
+      ),
+    );
+
+    metrics.inc('cubeclicker_ws_messages_received_total', { type: 'invalid' });
+    const rendered = metrics.render();
+    expect(metricBlock(rendered, 'cubeclicker_ad_claims_total')).toBe(
+      '# HELP cubeclicker_ad_claims_total Rewarded ad claims handled, by result.\n' +
+        '# TYPE cubeclicker_ad_claims_total counter\n',
+    );
+    expect(metricBlock(rendered, 'cubeclicker_ws_messages_received_total')).toBe(
+      '# HELP cubeclicker_ws_messages_received_total Client frames received, by decoded type.\n' +
+        '# TYPE cubeclicker_ws_messages_received_total counter\n' +
+        'cubeclicker_ws_messages_received_total{type="invalid"} 1\n',
+    );
+  });
+
   it('accepts the activityEvent type on both outbound counters and creates their series', () => {
     const metrics = createMetrics();
     metrics.inc('cubeclicker_ws_messages_encoded_total', { type: 'activityEvent' });
@@ -552,7 +609,7 @@ describe('metrics validation', () => {
     expect(metricBlock(rendered, 'cubeclicker_ws_frames_sent_total')).toContain(
       'cubeclicker_ws_frames_sent_total{type="activityEvent"} 3',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
   });
 
   it('accepts the leaderboardUpdate type on both outbound counters and creates their series', () => {
@@ -567,7 +624,59 @@ describe('metrics validation', () => {
     expect(metricBlock(rendered, 'cubeclicker_ws_frames_sent_total')).toContain(
       'cubeclicker_ws_frames_sent_total{type="leaderboardUpdate"} 3',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
+  });
+
+  it('increments every allowed ad claim result and renders the series sorted', () => {
+    const metrics = createMetrics();
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'success' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'success' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'replay' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'cooldown' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'unavailable' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'rate_limited' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'unauthenticated' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'not_joined' });
+    metrics.inc('cubeclicker_ad_claims_total', { result: 'error' });
+
+    expect(metricBlock(metrics.render(), 'cubeclicker_ad_claims_total')).toBe(
+      '# HELP cubeclicker_ad_claims_total Rewarded ad claims handled, by result.\n' +
+        '# TYPE cubeclicker_ad_claims_total counter\n' +
+        'cubeclicker_ad_claims_total{result="cooldown"} 1\n' +
+        'cubeclicker_ad_claims_total{result="error"} 1\n' +
+        'cubeclicker_ad_claims_total{result="not_joined"} 1\n' +
+        'cubeclicker_ad_claims_total{result="rate_limited"} 1\n' +
+        'cubeclicker_ad_claims_total{result="replay"} 1\n' +
+        'cubeclicker_ad_claims_total{result="success"} 2\n' +
+        'cubeclicker_ad_claims_total{result="unauthenticated"} 1\n' +
+        'cubeclicker_ad_claims_total{result="unavailable"} 1\n',
+    );
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
+  });
+
+  it('accepts claimAdReward on the received counter and adRewardClaimed on both outbound counters', () => {
+    const metrics = createMetrics();
+    metrics.inc('cubeclicker_ws_messages_received_total', { type: 'claimAdReward' });
+    metrics.inc('cubeclicker_ws_messages_encoded_total', { type: 'adRewardClaimed' });
+    metrics.inc('cubeclicker_ws_frames_sent_total', { type: 'adRewardClaimed' }, 3);
+
+    const rendered = metrics.render();
+    expect(metricBlock(rendered, 'cubeclicker_ws_messages_received_total')).toBe(
+      '# HELP cubeclicker_ws_messages_received_total Client frames received, by decoded type.\n' +
+        '# TYPE cubeclicker_ws_messages_received_total counter\n' +
+        'cubeclicker_ws_messages_received_total{type="claimAdReward"} 1\n',
+    );
+    expect(metricBlock(rendered, 'cubeclicker_ws_messages_encoded_total')).toBe(
+      '# HELP cubeclicker_ws_messages_encoded_total Server messages encoded once, by type.\n' +
+        '# TYPE cubeclicker_ws_messages_encoded_total counter\n' +
+        'cubeclicker_ws_messages_encoded_total{type="adRewardClaimed"} 1\n',
+    );
+    expect(metricBlock(rendered, 'cubeclicker_ws_frames_sent_total')).toBe(
+      '# HELP cubeclicker_ws_frames_sent_total Successful per-recipient frame deliveries, by type.\n' +
+        '# TYPE cubeclicker_ws_frames_sent_total counter\n' +
+        'cubeclicker_ws_frames_sent_total{type="adRewardClaimed"} 3\n',
+    );
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
   });
 
   it('accepts the leave type on the received counter and creates its series', () => {
@@ -580,14 +689,14 @@ describe('metrics validation', () => {
         'cubeclicker_ws_messages_received_total{type="leave"} 1\n',
     );
     // The additive client frame adds no server message, so the outbound allow-lists are
-    // untouched and the catalog stays at exactly 30 metrics (AC-9).
+    // untouched and the catalog stays at exactly 31 metrics (AC-9).
     expect(METRIC_DEFINITIONS.cubeclicker_ws_messages_encoded_total.labels?.type).not.toContain(
       'leave',
     );
     expect(METRIC_DEFINITIONS.cubeclicker_ws_frames_sent_total.labels?.type).not.toContain(
       'leave',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
   });
 
   it('accepts memberAppearance on both outbound counters and creates their series', () => {
@@ -607,11 +716,11 @@ describe('metrics validation', () => {
         'cubeclicker_ws_frames_sent_total{type="memberAppearance"} 3\n',
     );
     // The additive server frame adds no accepted client frame, so the received
-    // allow-list is untouched and the catalog stays at exactly 30 metrics (AC-14c).
+    // allow-list is untouched and the catalog stays at exactly 31 metrics (AC-14c).
     expect(METRIC_DEFINITIONS.cubeclicker_ws_messages_received_total.labels?.type).not.toContain(
       'memberAppearance',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
   });
 
   it('accepts setAppearance on the received counter and creates its series', () => {
@@ -624,14 +733,14 @@ describe('metrics validation', () => {
         'cubeclicker_ws_messages_received_total{type="setAppearance"} 1\n',
     );
     // The additive client frame adds no server message, so both outbound allow-lists
-    // are untouched and the catalog stays at exactly 30 metrics (AC-14c).
+    // are untouched and the catalog stays at exactly 31 metrics (AC-14c).
     expect(METRIC_DEFINITIONS.cubeclicker_ws_messages_encoded_total.labels?.type).not.toContain(
       'setAppearance',
     );
     expect(METRIC_DEFINITIONS.cubeclicker_ws_frames_sent_total.labels?.type).not.toContain(
       'setAppearance',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(31);
   });
 
   it('rejects each new frame type on the opposite direction and creates no series', () => {
@@ -661,6 +770,46 @@ describe('metrics validation', () => {
     ).toThrowError(
       new Error(
         'Metric "cubeclicker_ws_frames_sent_total" label "type" has invalid value "setAppearance"',
+      ),
+    );
+    const rendered = encoded.render();
+    expect(metricBlock(rendered, 'cubeclicker_ws_messages_encoded_total')).toBe(
+      '# HELP cubeclicker_ws_messages_encoded_total Server messages encoded once, by type.\n' +
+        '# TYPE cubeclicker_ws_messages_encoded_total counter\n',
+    );
+    expect(metricBlock(rendered, 'cubeclicker_ws_frames_sent_total')).toBe(
+      '# HELP cubeclicker_ws_frames_sent_total Successful per-recipient frame deliveries, by type.\n' +
+        '# TYPE cubeclicker_ws_frames_sent_total counter\n',
+    );
+  });
+
+  it('rejects the ad claim frame types on the opposite direction and creates no series', () => {
+    const received = createMetrics();
+    expect(() =>
+      received.inc('cubeclicker_ws_messages_received_total', { type: 'adRewardClaimed' }),
+    ).toThrowError(
+      new Error(
+        'Metric "cubeclicker_ws_messages_received_total" label "type" has invalid value "adRewardClaimed"',
+      ),
+    );
+    expect(metricBlock(received.render(), 'cubeclicker_ws_messages_received_total')).toBe(
+      '# HELP cubeclicker_ws_messages_received_total Client frames received, by decoded type.\n' +
+        '# TYPE cubeclicker_ws_messages_received_total counter\n',
+    );
+
+    const encoded = createMetrics();
+    expect(() =>
+      encoded.inc('cubeclicker_ws_messages_encoded_total', { type: 'claimAdReward' }),
+    ).toThrowError(
+      new Error(
+        'Metric "cubeclicker_ws_messages_encoded_total" label "type" has invalid value "claimAdReward"',
+      ),
+    );
+    expect(() =>
+      encoded.inc('cubeclicker_ws_frames_sent_total', { type: 'claimAdReward' }),
+    ).toThrowError(
+      new Error(
+        'Metric "cubeclicker_ws_frames_sent_total" label "type" has invalid value "claimAdReward"',
       ),
     );
     const rendered = encoded.render();

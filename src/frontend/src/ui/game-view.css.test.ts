@@ -394,7 +394,7 @@ describe('Neon Forge frame ownership (AC-18)', () => {
 
   it('keeps the one shared frame and the whole AC-29 typography block in app.css', () => {
     expect(appCssSource).toContain(
-      '.hud-panel,\n.upgrades-panel,\n.customization-panel,\n.activity-feed,\n.leaderboard,\n.user-panel .users-list,\n.connection-banner,\n.phase-announcement,\n.auth-panel,\n.auth-error,\nmain > section {',
+      '.hud-panel,\n.upgrades-panel,\n.customization-panel,\n.free-lootbox-panel,\n.activity-feed,\n.leaderboard,\n.user-panel .users-list,\n.connection-banner,\n.phase-announcement,\n.auth-panel,\n.auth-error,\nmain > section {',
     );
     expect(appCssSource).toContain(
       '.hud-title,\n.upgrades-title,\n.activity-feed-title,\n.leaderboard-title,\n.customization-title,\n.users-list-title {',
@@ -1402,6 +1402,39 @@ describe('HUD minimize control (AC-21)', () => {
     expect(
       declarations(findRule(appRules, '.hud-panel > button::before').body).get('content'),
     ).toBe("'▾'");
+  });
+});
+
+describe('free lootbox chrome (AC-30)', () => {
+  it('gives the toggle, panel buttons and panel links the shared gf-focus ring', () => {
+    expect(
+      declarationList(
+        ruleBody(
+          '.free-lootbox-toggle:focus-visible, .free-lootbox-panel button:focus-visible, .free-lootbox-panel a:focus-visible',
+        ),
+      ),
+    ).toEqual([
+      'outline: 2px solid var(--gf-focus)',
+      'outline-offset: 2px',
+      'box-shadow: inset 0 0 0 2px var(--gf-focus)',
+    ]);
+  });
+
+  it('keeps the panel motion-free in its base rule so the countdown stays readable', () => {
+    const panel = declarations(
+      findRule(appRules, '.free-lootbox-panel').body,
+    );
+    for (const property of ['animation', 'transform', 'filter']) {
+      expect(panel.has(property), `${property} stays off the panel`).toBe(false);
+    }
+    expect(panel.get('overflow-y')).toBe('auto');
+  });
+
+  it('does not add a second OS reduced-motion block or a fixed overlay', () => {
+    expect(
+      rules.filter((rule) => rule.selector === '@media (prefers-reduced-motion: reduce)'),
+    ).toHaveLength(1);
+    expect(appCssSource).not.toMatch(/\.free-lootbox-panel\s*\{[^}]*position:\s*fixed/);
   });
 });
 

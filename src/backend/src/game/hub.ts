@@ -90,6 +90,8 @@ import {
   upgradesUpdateMessage,
   welcomeMessage,
   worldEnteredMessage,
+  adRewardClaimedMessage,
+  adRewardState,
   leaderboardUpdateMessage,
   memberAppearanceMessage,
   type CubeState,
@@ -129,9 +131,17 @@ import {
   type ActivityEventInput,
 } from './activity.js';
 import type {
+  ClaimAdRewardResult,
   EconomyRepository,
   EconomySnapshot,
 } from '../auth/economy-repository.js';
+import {
+  AD_CLAIM_RATE_LIMIT_PER_SECOND,
+  AD_REWARD_COINS,
+  AD_REWARD_COOLDOWN_MS,
+  AD_REWARD_KEYS,
+  AD_REWARD_LOOTBOXES,
+} from './ads.js';
 import {
   COINS_PER_CUBE,
   COINS_PER_MINI_CUBE,
@@ -387,6 +397,12 @@ interface Member {
   /** Server-authoritative customization state for this member. */
   customization: CustomizationState;
   /**
+   * Server-clock epoch ms of this account's latest successful ad claim, or `null` before
+   * the first claim. Mirrored from the repository on a fresh account join and updated for
+   * every tab of the account after a claim (rewarded-ads T6, AC-15/AC-16).
+   */
+  adRewardLastClaimedAtMs: number | null;
+  /**
    * The member's public appearance projection (`remote-spaceship-customization`).
    *
    * Accounts are seeded from the persisted `customization.appearance` (normalized v3) on
@@ -451,6 +467,12 @@ export function createGameHub(deps: HubDeps): GameHub {
   const graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Member ids with an `openLootbox` awaiting the repository (per-member in-flight guard). */
   const openingMembers = new Set<string>();
+  /**
+   * Per-account timestamps of the `claimAdReward` frames admitted inside the trailing second
+   * (AC-21). The limiter is per account, not per tab, and is dropped when the account's last
+   * member is finally removed.
+   */
+  const adClaimAdmitted = new Map<string, number[]>();
   /** The one per-server activity feed (feature `live-activity-feed`); timered by nothing. */
   const activity = createActivityFeed({ now: deps.now });
   let playerCounter = 0;
@@ -824,6 +846,9 @@ export function createGameHub(deps: HubDeps): GameHub {
       ...(member.accountId !== null
         ? { upgrades: member.upgrades, customization: member.customization }
         : {}),
+      ...(member.accountId !== null && config.adRewardEnabled === true
+        ? { adReward: adRewardState(member.adRewardLastClaimedAtMs, deps.now()) }
+        : {}),
     };
   }
 
@@ -891,6 +916,10 @@ export function createGameHub(deps: HubDeps): GameHub {
     const removal = registry.removeMember(playerId);
     members.delete(playerId);
     tokens.delete(member.token);
+    // The claim limiter is per account: drop it with the account's last member (AC-21).
+    if (member.accountId !== null && !hasAccountMember(member.accountId)) {
+      adClaimAdmitted.delete(member.accountId);
+    }
     if (removal.left && location !== null) {
       broadcast(location.serverId, memberLeftMessage(playerId, 'left'));
       // A destroyed server keeps no feed: its buffer is deleted with the room (AC-6/AC-11).
@@ -1063,6 +1092,7 @@ export function createGameHub(deps: HubDeps): GameHub {
     let loadedEconomy: EconomyState = { coins: 0, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 };
     let loadedUpgrades: UpgradeState = {};
     let loadedCustomization: CustomizationState = { lootboxes: 0, keys: 0, parts: {}, appearance: {} };
+    let loadedAdRewardLastClaimedAtMs: number | null = null;
     let loadedEconomyRevision = 0;
     let loadedUpgradesRevision = 0;
     let idleSnapshot: EconomySnapshot | null = null;
@@ -1100,6 +1130,15 @@ export function createGameHub(deps: HubDeps): GameHub {
       loadedCustomization = await economyRepo.findCustomizationByUserId(accountId);
       if (closed) {
         return;
+      }
+      // The rewarded-ads placement state is persisted and read only while the flag is on
+      // (AC-3/AC-15); the member's in-memory value is the fallback for an in-flight claim.
+      if (config.adRewardEnabled === true) {
+        const adRewardRecord = await economyRepo.findAdRewardState(accountId);
+        if (closed) {
+          return;
+        }
+        loadedAdRewardLastClaimedAtMs = adRewardRecord.lastClaimedAtMs;
       }
       const lastSeenAt = await economyRepo.findLastSeenAt(accountId);
       if (closed) {
@@ -1143,6 +1182,17 @@ export function createGameHub(deps: HubDeps): GameHub {
         loadedUpgrades = upgradesOfAccountMember(accountId) ?? loadedUpgrades;
         loadedUpgradesRevision = appliedUpgradeRevision;
       }
+      // A claim of another tab may have applied a newer ad state while this join awaited; the
+      // joining member adopts the newer in-memory timestamp over the older read (AC-15).
+      const memberAdReward = newestAdRewardOfAccountMember(accountId);
+      if (
+        config.adRewardEnabled === true &&
+        memberAdReward !== undefined &&
+        memberAdReward !== null &&
+        (loadedAdRewardLastClaimedAtMs === null || memberAdReward > loadedAdRewardLastClaimedAtMs)
+      ) {
+        loadedAdRewardLastClaimedAtMs = memberAdReward;
+      }
     }
 
     // Boundary: pending removals for the server reach existing members before this join's
@@ -1165,6 +1215,7 @@ export function createGameHub(deps: HubDeps): GameHub {
       economy: loadedEconomy,
       upgrades: loadedUpgrades,
       customization: loadedCustomization,
+      adRewardLastClaimedAtMs: isAccount ? loadedAdRewardLastClaimedAtMs : null,
       appearance: isAccount
         ? normalizeAppearanceV3(loadedCustomization.appearance)
         : {},
@@ -1345,6 +1396,47 @@ export function createGameHub(deps: HubDeps): GameHub {
   }
 
   /**
+   * Whether any member of `accountId` still exists (used to drop the per-account claim
+   * limiter with the account's last member, AC-21).
+   */
+  function hasAccountMember(accountId: string): boolean {
+    for (const m of members.values()) {
+      if (m.accountId === accountId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The newest in-memory ad-claim timestamp among an account's members; `undefined` when the
+   * account has no member. `null` means no member has claimed yet (AC-15 join fallback).
+   */
+  function newestAdRewardOfAccountMember(accountId: string): number | null | undefined {
+    let found = false;
+    let newest: number | null = null;
+    for (const m of members.values()) {
+      if (m.accountId !== accountId) {
+        continue;
+      }
+      found = true;
+      if (m.adRewardLastClaimedAtMs !== null && (newest === null || m.adRewardLastClaimedAtMs > newest)) {
+        newest = m.adRewardLastClaimedAtMs;
+      }
+    }
+    return found ? newest : undefined;
+  }
+
+  /** Mirrors one account's latest claim timestamp onto every member (tab) of that account. */
+  function updateMembersAdReward(accountId: string, lastClaimedAtMs: number): void {
+    for (const m of members.values()) {
+      if (m.accountId === accountId) {
+        m.adRewardLastClaimedAtMs = lastClaimedAtMs;
+      }
+    }
+  }
+
+  /**
    * Applies an absolute economy snapshot only when its write revision is newer.
    *
    * The returned boolean tells the caller whether the update was accepted, so an older
@@ -1490,6 +1582,41 @@ export function createGameHub(deps: HubDeps): GameHub {
     broadcastAccount(userId, customizationUpdateMessage(customization));
   }
 
+  /**
+   * Delivers one pre-encoded `adRewardClaimed` frame to the claiming connection and to every
+   * **other** joined connection of the same account (AC-16/AC-19).
+   *
+   * The frame is encoded once for all recipients, and the claimer is excluded from the
+   * account loop so it receives exactly one copy (never direct plus echo). Other accounts are
+   * never targeted.
+   */
+  function deliverToClaimerAndOtherTabs(
+    claimer: Connection,
+    accountId: string,
+    message: ServerMessage,
+  ): void {
+    if (closed) {
+      return;
+    }
+    const text = encodeServerMessage(message);
+    metrics?.inc('cubeclicker_ws_messages_encoded_total', { type: message.type });
+    deliver(claimer, text, message.type);
+    for (const connection of connections) {
+      if (connection === claimer) {
+        continue;
+      }
+      if (connection.playerId === null) {
+        continue;
+      }
+      if (connection.accountSession?.userId !== accountId) {
+        continue;
+      }
+      if (!connection.peer.isOpen()) {
+        continue;
+      }
+      deliver(connection, text, message.type);
+    }
+  }
 
   function handleCompletion(member: Member, connection: Connection, level: number): void {
     if (!isComplete(member.cube, level)) {
@@ -1692,6 +1819,101 @@ export function createGameHub(deps: HubDeps): GameHub {
     if (applyUpgradeSnapshot(accountId, result.revision, result.upgrades)) {
       broadcastUpgradesUpdate(accountId, result.upgrades);
     }
+  }
+
+  /**
+   * One rewarded-ad claim (`rewarded-ads-monetization` T6, AC-3/16/17/19/21).
+   *
+   * Precedence after the codec and join checks: account (`not_authenticated`) → flag/repo
+   * (`ad_unavailable`) → per-account trailing-second limiter (`rate_limited`) → the
+   * repository's latest-claim replay / rolling cooldown / atomic grant. The repository owns
+   * the side-effect-free classification, so a cooldown is never a write and a replay never
+   * grants twice. A fresh success updates every tab, sends the immediate absolute
+   * `economyUpdate`/`customizationUpdate`, then delivers the `adRewardClaimed` frame direct
+   * to the claimer and to every other joined tab; a replay is direct-only (AC-18).
+   */
+  async function handleClaimAdReward(
+    member: Member,
+    connection: Connection,
+    claimId: string,
+  ): Promise<void> {
+    if (member.accountId === null) {
+      metrics?.inc('cubeclicker_ad_claims_total', { result: 'unauthenticated' });
+      sendError(connection, 'not_authenticated');
+      return;
+    }
+    if (config.adRewardEnabled !== true || economyRepo === null) {
+      metrics?.inc('cubeclicker_ad_claims_total', { result: 'unavailable' });
+      sendError(connection, 'ad_unavailable');
+      return;
+    }
+    const accountId = member.accountId;
+    const now = deps.now();
+    // True trailing-second per-account window (AC-21): the sixth attempt inside any 1000 ms
+    // interval is refused before replay/cooldown and touches no state.
+    const admitted = adClaimAdmitted.get(accountId) ?? [];
+    while (admitted.length > 0 && admitted[0]! <= now - RATE_WINDOW_MS) {
+      admitted.shift();
+    }
+    if (admitted.length >= AD_CLAIM_RATE_LIMIT_PER_SECOND) {
+      adClaimAdmitted.set(accountId, admitted);
+      metrics?.inc('cubeclicker_ad_claims_total', { result: 'rate_limited' });
+      sendError(connection, 'rate_limited');
+      return;
+    }
+    admitted.push(now);
+    adClaimAdmitted.set(accountId, admitted);
+
+    let result: ClaimAdRewardResult;
+    try {
+      result = await economyRepo.claimAdReward(
+        accountId,
+        claimId,
+        { lootboxes: AD_REWARD_LOOTBOXES, keys: AD_REWARD_KEYS, coins: AD_REWARD_COINS },
+        AD_REWARD_COOLDOWN_MS,
+        now,
+      );
+    } catch {
+      if (closed) {
+        return;
+      }
+      metrics?.inc('cubeclicker_ad_claims_total', { result: 'error' });
+      sendError(connection, 'ad_unavailable');
+      return;
+    }
+    if (closed) {
+      return;
+    }
+    if (result.kind === 'cooldown') {
+      metrics?.inc('cubeclicker_ad_claims_total', { result: 'cooldown' });
+      sendError(connection, 'ad_cooldown');
+      return;
+    }
+    metrics?.inc('cubeclicker_ad_claims_total', {
+      result: result.replayed ? 'replay' : 'success',
+    });
+    // Authority first: every tab adopts the persisted claim timestamp before any frame.
+    updateMembersAdReward(accountId, result.lastClaimedAtMs);
+    const claimed = adRewardClaimedMessage({
+      claimId,
+      reward: { lootboxes: AD_REWARD_LOOTBOXES, keys: AD_REWARD_KEYS, coins: AD_REWARD_COINS },
+      adReward: adRewardState(result.lastClaimedAtMs, deps.now()),
+    });
+    if (result.replayed) {
+      // The other tabs already received the fresh grant; a replay is direct-only (AC-18).
+      send(connection, claimed);
+      return;
+    }
+    const snapshot: EconomySnapshot = { economy: result.economy, revision: result.revision };
+    if (applyEconomySnapshot(accountId, snapshot)) {
+      // Explicit action: publish the absolute totals now (the forced flush cancels the
+      // account's automatic window), as the purchase path does.
+      queueEconomy(accountId, snapshot);
+      economyCoalescer.flush(accountId);
+    }
+    updateMembersCustomization(accountId, result.customization);
+    broadcastCustomizationUpdate(accountId, result.customization);
+    deliverToClaimerAndOtherTabs(connection, accountId, claimed);
   }
 
   async function handleOpenLootbox(member: Member, connection: Connection): Promise<void> {
@@ -1951,6 +2173,18 @@ export function createGameHub(deps: HubDeps): GameHub {
       handleLeave(connection);
       return;
     }
+    if (message.type === 'claimAdReward') {
+      // The claim owns its `not_joined` branch so the ad-claims counter carries the label
+      // the other game messages never need (AC-25).
+      const claimMember = memberFor(connection);
+      if (claimMember === null) {
+        metrics?.inc('cubeclicker_ad_claims_total', { result: 'not_joined' });
+        sendError(connection, 'not_joined');
+        return;
+      }
+      void handleClaimAdReward(claimMember, connection, message.claimId);
+      return;
+    }
     const member = memberFor(connection);
     if (member === null) {
       sendError(connection, 'not_joined');
@@ -2098,6 +2332,7 @@ export function createGameHub(deps: HubDeps): GameHub {
       members.clear();
       tokens.clear();
       openingMembers.clear();
+      adClaimAdmitted.clear();
       economyRevisions.clear();
       upgradeRevisions.clear();
       // Terminal feed teardown: after this no record/snapshot/drop can produce state or a frame
