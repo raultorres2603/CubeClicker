@@ -175,6 +175,11 @@ Docs and agents should use these terms as defined here rather than informal syno
 **Definition:** The view-only mode entered by travelling the camera to another **server member**'s cube; it is client-local and never changes shared game state. A spectate travel flies the accepted camera flight from the current cube to the target member's cube, and on arrival clicks, W/A/S/D and arrow keys are ignored while the target's live play stays visible. The spectator can return to their own cube at any time with the same flight, which restores normal play; the mode also ends automatically if the spectated member leaves the server.
 **Example:** Choosing Player 2 in the `Users on Server` panel flies the camera to Player 2's cube; while spectating, clicking does nothing until `Return to my cube` brings the player back.
 
+### support link
+
+**Definition:** The optional, single in-game link in the top-right chrome that opens the operator-configured external donations page in a new tab. It renders only when `VITE_DONATION_URL` is an absolute `https://` URL without embedded credentials; when the variable is unset, empty or invalid the link is hidden entirely. CubeClicker processes no payment and collects no card data: the provider's page owns every donation detail, and the link never gates play, grants no gameplay advantage and introduces no purchase flow. It requires no account and behaves identically for **guests** and accounts, and `target="_blank"` with `rel="noopener noreferrer"` keeps the game tab (and its WebSocket **presence**) alive.
+**Example:** With `VITE_DONATION_URL=https://donate.example.test/give` the shell shows one `Support CubeClicker` link that opens that page in a new tab; with the variable unset, no link renders and the game is unchanged.
+
 ### upgrade
 
 **Definition:** A purchasable improvement bought with points that increases the rate at which the player earns. Upgrades are the main way to spend points for faster progress.
