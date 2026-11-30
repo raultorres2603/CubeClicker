@@ -2263,3 +2263,104 @@ describe('App — level banner and upgrade pulse (AC-40, AC-43)', () => {
     expect(measureRtt).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('App — donation support link (donation-button AC-1, AC-5, AC-11)', () => {
+  // The path URL is used for exact-href assertions because `new URL().href` normalizes a
+  // bare host to a trailing `/` (pinned in donation.test.ts, AC-3) and leaves a path URL
+  // unchanged, so the shell must pass the resolver output through byte-identically.
+  const DONATION_PATH_URL = 'https://donate.example.test/give';
+  const SUPPORT_ANCHOR =
+    `<a class="support-link" href="${DONATION_PATH_URL}" target="_blank"` +
+    ' rel="noopener noreferrer" aria-label="Support CubeClicker (opens in a new tab)">' +
+    'Support CubeClicker</a>';
+
+  /** The welcomed (server-assigned) playing shell whose top-right panel hosts the link. */
+  function welcomedSession(
+    overrides: Partial<OnlineGameSession> = {},
+  ): OnlineGameSession {
+    return sessionFor(snapshotFor('playing'), multiplayerFor(), overrides);
+  }
+
+  it('renders exactly one support link with the resolved href and new-tab semantics (AC-1, AC-5)', () => {
+    vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
+
+    render(<App hasChosen session={welcomedSession()} />);
+
+    const links = document.querySelectorAll('.support-link');
+    expect(links).toHaveLength(1);
+    const link = links[0] as HTMLAnchorElement;
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe(DONATION_PATH_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.getAttribute('aria-label')).toBe('Support CubeClicker (opens in a new tab)');
+    expect(link.textContent).toBe('Support CubeClicker');
+  });
+
+  it('serializes the exact anchor once and appends no query in SSR markup (AC-1, AC-5)', () => {
+    vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
+
+    const html = renderToStaticMarkup(<App hasChosen session={welcomedSession()} />);
+
+    expect(occurrences(html, SUPPORT_ANCHOR)).toBe(1);
+    // One byte-identical occurrence of the configured URL: the shell forwards the resolver
+    // output unchanged and adds no parameters of its own (AC-5).
+    expect(occurrences(html, DONATION_PATH_URL)).toBe(1);
+    expect(html).toContain(`href="${DONATION_PATH_URL}"`);
+  });
+
+  it('keeps the golden welcomed shell unchanged when the variable is unset (AC-1, AC-11)', () => {
+    const html = renderToStaticMarkup(<App hasChosen session={welcomedSession()} />);
+
+    expect(html).toBe(shellHtml({ serverId: 1, banner: '', regionText: '' }));
+    expect(html).not.toContain('support-link');
+    expect(html).not.toContain('Support CubeClicker');
+  });
+
+  it('renders no support link for an empty value (AC-1)', () => {
+    vi.stubEnv('VITE_DONATION_URL', '');
+
+    render(<App hasChosen session={welcomedSession()} />);
+
+    expect(document.querySelectorAll('.support-link')).toHaveLength(0);
+    expect(screen.queryByRole('link', { name: 'Support CubeClicker (opens in a new tab)' })).toBeNull();
+  });
+
+  it('renders no support link for a non-https value (AC-1)', () => {
+    vi.stubEnv('VITE_DONATION_URL', 'http://donate.example.test/give');
+
+    const html = renderToStaticMarkup(<App hasChosen session={welcomedSession()} />);
+
+    expect(html).not.toContain('support-link');
+    expect(html).not.toContain('donate.example.test');
+  });
+
+  it('calls no session command while rendering the link (AC-5)', () => {
+    vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
+    const join = vi.fn();
+    const retryConnection = vi.fn();
+    const purchaseUpgrade = vi.fn();
+    const openLootbox = vi.fn();
+    const spectateMember = vi.fn(() => false);
+
+    render(
+      <App
+        hasChosen
+        session={welcomedSession({
+          join,
+          retryConnection,
+          purchaseUpgrade,
+          openLootbox,
+          spectateMember,
+        })}
+      />,
+    );
+
+    expect(document.querySelectorAll('.support-link')).toHaveLength(1);
+    expect(join).toHaveBeenCalledTimes(0);
+    expect(retryConnection).toHaveBeenCalledTimes(0);
+    expect(purchaseUpgrade).toHaveBeenCalledTimes(0);
+    expect(openLootbox).toHaveBeenCalledTimes(0);
+    expect(spectateMember).toHaveBeenCalledTimes(0);
+  });
+});

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } 
 
 import { createAuthApi, type AuthApi } from './auth/api';
 import { createAuthStore, type AuthStore } from './auth/store';
+import { resolveDonationUrl } from './donation';
 import type { EngineSnapshot } from './game/engine';
 import { MOTION } from './game/motion';
 import { createGameSession, type OnlineGameSession } from './game/session';
@@ -371,6 +372,11 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
     return injectedGate ?? createAuthGate({ session, initiallyClosed: initialChosen(rest) });
   });
 
+  // The optional donations URL is build-time configuration: resolve it once per mount so
+  // the per-frame re-renders never re-parse the environment, and fail closed to `null`
+  // (no link) for an unset, empty or invalid value (donation-button T3, AC-1/AC-5).
+  const [supportUrl] = useState<string | null>(() => resolveDonationUrl());
+
   const token = resolveVerifyToken(rest);
   const verify = isVerifyRoute(rest) || token !== null;
 
@@ -594,6 +600,7 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
         spectating={spectate.mode === 'viewing'}
         onSpectate={session.spectateMember}
         onReturn={session.returnToOwnCube}
+        supportUrl={supportUrl}
       />
       {welcomed ? (
         <UpgradesPanel
