@@ -233,7 +233,7 @@ None. T3 touches only the two owned docs plus this build log; it does not edit s
 `docs/features/README.md`, `status.md`, `tasks.md`, package, container or deploy files, and it makes
 no runtime, container or deployment documentation change.
 
-Commit: `docs: document bottom-centre support link and three-band clearance` on
+Commit: `5dcb8ba` — `docs: document bottom-centre support link and three-band clearance` on
 `feat/donation-button-bottom-center-restyle` (local only, not pushed). A commit cannot embed its own
-hash, so this hash is recorded by the immediate `docs:` follow-up commit on the same branch; the
-header records the base commit `c71a57a`.
+hash, so `5dcb8ba` is the docs/log commit and this updated line is recorded by the immediate `docs:`
+follow-up commit on the same branch; the header records the base commit `c71a57a`.
