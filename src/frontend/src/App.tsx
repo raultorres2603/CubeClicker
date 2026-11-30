@@ -545,6 +545,7 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
     <main
       data-customization-open={customizationOpen ? 'true' : 'false'}
       data-reduced-motion={snapshot.reducedMotion ? 'true' : 'false'}
+      data-support-link={welcomed && supportUrl ? 'true' : 'false'}
     >
       <GameCanvas session={session} active={gateState.view === 'closed'} />
       <div
@@ -600,7 +601,6 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
         spectating={spectate.mode === 'viewing'}
         onSpectate={session.spectateMember}
         onReturn={session.returnToOwnCube}
-        supportUrl={supportUrl}
       />
       {welcomed ? (
         <UpgradesPanel
@@ -669,6 +669,17 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
             onVerificationRequired={gate.verificationRequired}
           />
         )
+      ) : null}
+      {welcomed && supportUrl ? (
+        <a
+          className="support-link"
+          href={supportUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Support CubeClicker (opens in a new tab)"
+        >
+          Support CubeClicker
+        </a>
       ) : null}
       <div className="phase-announcement" role="status" aria-live="polite">
         {announcementFor(snapshot, world, spectate)}

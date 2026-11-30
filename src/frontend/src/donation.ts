@@ -3,8 +3,9 @@
  *
  * Layer: `src/**` — the pure, build-time resolver for the optional external support link.
  * The module is dependency-free: no DOM, no session/transport import, no timers, no
- * storage. `App` resolves the URL once per mount and hands it to `UserPanel` as a prop, so
- * `null` means "render no link": an unset, empty, malformed or unsafe value fails closed.
+ * storage. `App` resolves the URL once per mount and renders the anchor as a direct `<main>`
+ * child when welcomed, so `null` means "render no link": an unset, empty, malformed or
+ * unsafe value fails closed.
  *
  * `VITE_DONATION_URL` is public build-time configuration read through `import.meta.env`:
  * compose passes it to the dev server, the `prod` image accepts it as a build arg and the
