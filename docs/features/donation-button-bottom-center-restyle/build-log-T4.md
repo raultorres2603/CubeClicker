@@ -791,6 +791,7 @@ acceptance, then `accepted`).
 
 ## Commit
 
-Build log committed as `docs: verify donation button feature end to end` on
+Commit: `ed0ec85` — `docs: verify donation button feature end to end` on
 `feat/donation-button-bottom-center-restyle` (local only, not pushed). A commit cannot embed its own
-hash; the branch tip records it.
+hash, so `ed0ec85` is the build-log commit and this line is recorded by the immediate `docs:`
+follow-up commit on the same branch.
