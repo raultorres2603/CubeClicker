@@ -71,5 +71,6 @@ Feature work runs through the agent workflow (see `AGENTS.md`). Every feature li
 | production-provisioning | Production Environment Provisioning (Neon/Vercel/Render + GitHub production environment, live deploy proof) | accepted | 2026-11-27 |
 | production-build-selection | Production Build Selection (optional `build_sha`: empty = latest successful `main` build, set = exact SHA) | accepted | 2026-11-27 |
 | donation-button | Donation Button (optional external contributions; no ads, no pay features) | accepted | 2026-11-30 |
+| donation-button-bottom-center-restyle | Donation Button Reposition & Restyle (bottom-centre support button) | accepted | 2026-12-01 |
 
 States: `planning` · `spec_review` · `awaiting_approval` · `building` · `code_review` · `accepted` · `blocked` · `escalated`
