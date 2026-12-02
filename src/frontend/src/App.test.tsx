@@ -526,7 +526,7 @@ function shellHtml({
   return (
     '<main data-customization-open="false" data-reduced-motion="' +
     (reducedMotion ? 'true' : 'false') +
-    '">' +
+    '" data-support-link="false">' +
     `<canvas tabindex="0" aria-label="${ARIA_LABEL}" style="touch-action:none"></canvas>` +
     '<div class="game-ambience" aria-hidden="true" data-reduced-motion="' +
     (reducedMotion ? 'true' : 'false') +
@@ -1870,7 +1870,9 @@ describe('App — reveal ownership and shell accessibility (AC-2, AC-11, AC-13, 
     expect(html).toContain(
       '<div class="game-ambience" aria-hidden="true" data-reduced-motion="true"></div>',
     );
-    expect(html).toContain('<main data-customization-open="false" data-reduced-motion="true">');
+    expect(html).toContain(
+      '<main data-customization-open="false" data-reduced-motion="true" data-support-link="false">',
+    );
     expect(occurrences(html, 'class="game-ambience"')).toBe(1);
   });
 
@@ -2264,7 +2266,7 @@ describe('App — level banner and upgrade pulse (AC-40, AC-43)', () => {
   });
 });
 
-describe('App — donation support link (donation-button AC-1, AC-5, AC-11)', () => {
+describe('App — donation support link (bottom-centre shell slot)', () => {
   // The path URL is used for exact-href assertions because `new URL().href` normalizes a
   // bare host to a trailing `/` (pinned in donation.test.ts, AC-3) and leaves a path URL
   // unchanged, so the shell must pass the resolver output through byte-identically.
@@ -2274,14 +2276,14 @@ describe('App — donation support link (donation-button AC-1, AC-5, AC-11)', ()
     ' rel="noopener noreferrer" aria-label="Support CubeClicker (opens in a new tab)">' +
     'Support CubeClicker</a>';
 
-  /** The welcomed (server-assigned) playing shell whose top-right panel hosts the link. */
+  /** The welcomed (server-assigned) playing shell that owns the support slot. */
   function welcomedSession(
     overrides: Partial<OnlineGameSession> = {},
   ): OnlineGameSession {
     return sessionFor(snapshotFor('playing'), multiplayerFor(), overrides);
   }
 
-  it('renders exactly one support link with the resolved href and new-tab semantics (AC-1, AC-5)', () => {
+  it('renders exactly one support link as a direct main child before the phase announcement (AC-1)', () => {
     vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
 
     render(<App hasChosen session={welcomedSession()} />);
@@ -2289,53 +2291,120 @@ describe('App — donation support link (donation-button AC-1, AC-5, AC-11)', ()
     const links = document.querySelectorAll('.support-link');
     expect(links).toHaveLength(1);
     const link = links[0] as HTMLAnchorElement;
-    expect(link.tagName).toBe('A');
+    const main = screen.getByRole('main');
+    expect(link.parentElement).toBe(main);
+    expect(link.parentElement?.tagName).toBe('MAIN');
+    expect(link.nextElementSibling?.className).toBe('phase-announcement');
+    expect(main.getAttribute('data-support-link')).toBe('true');
     expect(link.getAttribute('href')).toBe(DONATION_PATH_URL);
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(link.getAttribute('aria-label')).toBe('Support CubeClicker (opens in a new tab)');
-    expect(link.textContent).toBe('Support CubeClicker');
   });
 
-  it('serializes the exact anchor once and appends no query in SSR markup (AC-1, AC-5)', () => {
+  it('serializes the exact native anchor once, as the last child before the live region (AC-2)', () => {
     vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
 
     const html = renderToStaticMarkup(<App hasChosen session={welcomedSession()} />);
 
+    expect(html).toContain(
+      '<main data-customization-open="false" data-reduced-motion="false" data-support-link="true">',
+    );
     expect(occurrences(html, SUPPORT_ANCHOR)).toBe(1);
     // One byte-identical occurrence of the configured URL: the shell forwards the resolver
-    // output unchanged and adds no parameters of its own (AC-5).
+    // output unchanged and adds no parameters of its own (AC-9).
     expect(occurrences(html, DONATION_PATH_URL)).toBe(1);
-    expect(html).toContain(`href="${DONATION_PATH_URL}"`);
+    expect(html).toContain(
+      SUPPORT_ANCHOR +
+        '<div class="phase-announcement" role="status" aria-live="polite"></div></main>',
+    );
+  });
+
+  it('exposes a native link with the announced new-tab name and moves focus to it (AC-2, AC-6)', () => {
+    vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
+
+    render(<App hasChosen session={welcomedSession()} />);
+
+    const link = screen.getByRole('link', {
+      name: 'Support CubeClicker (opens in a new tab)',
+    });
+    expect(link.tagName).toBe('A');
+    expect(link.textContent).toBe('Support CubeClicker');
+    expect('Support CubeClicker (opens in a new tab)'.startsWith(link.textContent ?? '')).toBe(
+      true,
+    );
+    expect(link.getAttribute('href')).toBe(DONATION_PATH_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.getAttribute('aria-label')).toBe(
+      'Support CubeClicker (opens in a new tab)',
+    );
+    expect(link.getAttribute('onclick')).toBeNull();
+    expect(link.hasAttribute('role')).toBe(false);
+    expect(link.hasAttribute('type')).toBe(false);
+    expect(link.querySelector('*')).toBeNull();
+
+    link.focus();
+
+    expect(document.activeElement).toBe(link);
   });
 
   it('keeps the golden welcomed shell unchanged when the variable is unset (AC-1, AC-11)', () => {
     const html = renderToStaticMarkup(<App hasChosen session={welcomedSession()} />);
 
     expect(html).toBe(shellHtml({ serverId: 1, banner: '', regionText: '' }));
-    expect(html).not.toContain('support-link');
+    // The only difference from the accepted shell is the false marker; no anchor renders.
+    expect(occurrences(html, 'data-support-link="false"')).toBe(1);
+    expect(html).not.toContain('class="support-link"');
     expect(html).not.toContain('Support CubeClicker');
   });
 
-  it('renders no support link for an empty value (AC-1)', () => {
+  it('renders no link and a false marker for an empty value (AC-1)', () => {
     vi.stubEnv('VITE_DONATION_URL', '');
 
     render(<App hasChosen session={welcomedSession()} />);
 
     expect(document.querySelectorAll('.support-link')).toHaveLength(0);
+    expect(screen.getByRole('main').getAttribute('data-support-link')).toBe('false');
     expect(screen.queryByRole('link', { name: 'Support CubeClicker (opens in a new tab)' })).toBeNull();
   });
 
-  it('renders no support link for a non-https value (AC-1)', () => {
+  it('renders no link and a false marker for a non-https value (AC-1)', () => {
     vi.stubEnv('VITE_DONATION_URL', 'http://donate.example.test/give');
 
     const html = renderToStaticMarkup(<App hasChosen session={welcomedSession()} />);
 
-    expect(html).not.toContain('support-link');
+    expect(occurrences(html, 'class="support-link"')).toBe(0);
+    expect(occurrences(html, 'data-support-link="false"')).toBe(1);
     expect(html).not.toContain('donate.example.test');
+    expect(html).not.toContain('Support CubeClicker');
   });
 
-  it('calls no session command while rendering the link (AC-5)', () => {
+  it('renders no link before the first welcome even with a valid URL (AC-1)', () => {
+    vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
+
+    const html = renderToStaticMarkup(
+      <App
+        hasChosen
+        session={sessionFor(
+          snapshotFor('playing'),
+          multiplayerFor({ world: worldFor({ serverId: 0, selfName: '' }) }),
+        )}
+      />,
+    );
+
+    expect(occurrences(html, 'class="support-link"')).toBe(0);
+    expect(occurrences(html, DONATION_PATH_URL)).toBe(0);
+    expect(occurrences(html, 'data-support-link="false"')).toBe(1);
+  });
+
+  it('keeps the verify-route shell free of the support marker (AC-1)', () => {
+    vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
+
+    const html = renderToStaticMarkup(<App verifyToken="token-123" />);
+
+    expect(html).not.toContain('data-support-link');
+    expect(html).not.toContain('class="support-link"');
+  });
+
+  it('calls no session command while rendering the link (AC-9)', () => {
     vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
     const join = vi.fn();
     const retryConnection = vi.fn();
@@ -2357,6 +2426,7 @@ describe('App — donation support link (donation-button AC-1, AC-5, AC-11)', ()
     );
 
     expect(document.querySelectorAll('.support-link')).toHaveLength(1);
+    expect(screen.getByRole('main').getAttribute('data-support-link')).toBe('true');
     expect(join).toHaveBeenCalledTimes(0);
     expect(retryConnection).toHaveBeenCalledTimes(0);
     expect(purchaseUpgrade).toHaveBeenCalledTimes(0);

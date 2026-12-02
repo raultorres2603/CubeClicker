@@ -266,42 +266,73 @@ main > section {
 }
 
 /*
- * Voluntary support link (donation-button T2; AC-2/AC-4/AC-6/AC-7/AC-8). A raised Neon
- * Forge pill matching `.users-badge`, with a decorative `::before` heart. It declares no
- * `position`, `inset`, `z-index`, `transition`, `animation` or `transform`, so the shell
- * layer table and both reduced-motion off-switches are unchanged; `border-box` +
- * `max-width: 100%` + `white-space: normal` keep the label inside the existing
- * `.user-panel` width clamp (base `min(20rem, …)`, 8.5rem band at 720 px), where no rule
- * hides or repositions it.
+ * Bottom-centre support button (donation-button-bottom-center-restyle T2; AC-3, AC-4, AC-5,
+ * AC-6, AC-7, AC-8). The anchor is a direct `<main>` child, absolutely positioned at the
+ * bottom edge with left/right safe-area insets, `width: fit-content` + `margin-inline: auto`
+ * centring (no transform) and a viewport clamp. It is layer 4 — above the panel layer 3,
+ * below the level banner 5, reveal spotlight 20, customization toggle 21 and auth 100 — and
+ * its only motion is the 90 ms filter transition, disabled by both reduced-motion
+ * off-switches. Three width bands keep it clear of the phase announcement and the
+ * bottom-corner chrome: desktop `> 1024px` (announcement lifted to 4.5rem), the
+ * `(min-width: 721px) and (max-width: 1024px)` clearance band (link at 5rem, announcement
+ * back at 1.5rem, panels lifted to 8.5rem with top-preserving max-height reductions) and
+ * phone `<= 720px` (link at 5rem, panels lifted to 8.5rem with 3.5rem-smaller max-heights).
  */
 .support-link {
+  position: absolute;
+  left: calc(1rem + env(safe-area-inset-left, 0px));
+  right: calc(1rem + env(safe-area-inset-right, 0px));
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
   box-sizing: border-box;
-  display: inline-block;
-  max-width: 100%;
+  width: fit-content;
+  max-width: calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   min-height: 44px;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--gf-rim);
+  margin-inline: auto;
+  padding: 0.55rem 1.15rem;
+  border: 1px solid var(--gf-rim-warm);
   border-radius: 999px;
-  background: var(--gf-surface-raised);
-  color: var(--gf-text);
+  background: linear-gradient(180deg, var(--gf-amber), var(--gf-amber-deep));
+  box-shadow: 0 0 18px rgba(255, 179, 92, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  color: var(--gf-cta-text);
   font: inherit;
-  font-size: 0.9rem;
-  letter-spacing: 0.02em;
-  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   text-decoration: none;
-  white-space: normal;
+  white-space: nowrap;
   cursor: pointer;
+  transition: filter var(--motion-ui-button-press-ms) ease;
 }
 
 .support-link::before {
   content: '♥';
-  color: var(--gf-amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  background: rgba(26, 18, 6, 0.16);
+  color: var(--gf-cta-text);
+  font-size: 0.85rem;
+  line-height: 1;
   pointer-events: none;
 }
 
 .support-link:hover {
-  border-color: var(--gf-rim-strong);
-  color: var(--gf-rim-strong);
+  filter: brightness(1.08);
+  box-shadow: 0 0 24px rgba(255, 179, 92, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.support-link:active {
+  filter: brightness(0.94);
 }
 
 .support-link:focus-visible {
@@ -747,6 +778,39 @@ main > section {
     max-width: min(34rem, calc(100vw - 2rem));
     max-height: min(88vh, 42rem);
     z-index: 20;
+  }
+
+  /* The transient announcement clears the bottom-centre link with a 0.75 rem gap. */
+  main[data-support-link='true'] .phase-announcement {
+    bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/*
+ * Tablet/small-laptop clearance band (Q-4). The link lifts above the 44 px hangar toggle,
+ * the announcement stays at its accepted base below the link, and the always-visible
+ * bottom-corner panels lift to 8.5rem with top-preserving max-height reductions (their
+ * accepted bases are 1rem and 4rem, so the reductions are the lifts: 7.5rem and 4.5rem).
+ * The block has no reveal-state rule, so the 721px centred spotlight stays the accepted
+ * overlay. It follows the 721px block so its announcement reset wins on source order.
+ */
+@media (min-width: 721px) and (max-width: 1024px) {
+  main[data-support-link='true'] .support-link {
+    bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  main[data-support-link='true'] .phase-announcement {
+    bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  main[data-support-link='true'] .upgrades-panel {
+    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+    max-height: calc(60vh - 7.5rem);
+  }
+
+  main[data-support-link='true'] .customization-panel:not([data-reveal-active='true']) {
+    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+    max-height: calc(60vh - 4.5rem);
   }
 }
 
@@ -1831,6 +1895,26 @@ main > canvas {
     z-index: 20;
   }
 
+  /* Phone band: the link clears the 44 px hangar toggle; the panels lift above the link. */
+  .support-link {
+    bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  main[data-support-link='true'] .upgrades-panel {
+    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+    max-height: calc(35vh - 3.5rem);
+  }
+
+  main[data-support-link='true'] .customization-panel {
+    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+    max-height: calc(45vh - 3.5rem);
+  }
+
+  main[data-support-link='true'] .customization-panel[data-reveal-active='true'] {
+    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+    max-height: calc(60vh - 3.5rem);
+  }
+
   main[data-customization-open='true'] .upgrades-panel {
     display: none;
   }
@@ -1880,6 +1964,7 @@ main[data-reduced-motion='true'] .gf-live-dot,
 main[data-reduced-motion='true'] .connection-dot,
 main[data-reduced-motion='true'] .customization-toggle,
 main[data-reduced-motion='true'] .upgrade-buy,
+main[data-reduced-motion='true'] .support-link,
 main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true']),
 main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])::before,
 main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])::after,
@@ -1911,6 +1996,7 @@ main[data-reduced-motion='true'] .customization-panel[data-reveal-active='true']
   .upgrades-panel::after,
   .upgrade-row,
   .upgrade-buy,
+  .support-link,
   .customization-toggle,
   .customization-panel,
   .customization-panel::before,
