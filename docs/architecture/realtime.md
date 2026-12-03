@@ -78,28 +78,23 @@ Credit-driven economy notifications are coalesced per account to a **250 ms cade
 per account). The coalescer keeps one absolute `EconomyState` snapshot and one timer per
 account; the frame always carries totals, never a delta, and the highest write revision wins.
 
-Every economy write (`creditWithRevision` and `purchaseUpgrade`) atomically increments the
-per-account `economy_revision` in the same statement and returns the absolute post-write
-totals with that revision. This is still exactly one database write per event — a write-order
-stamp on the existing write, not write-behind, batching or deferred persistence. The hub keeps
-two independent guards: `lastAppliedRevision` for economy totals and
-`lastAppliedUpgradeRevision` for purchase upgrades. A result older than the last applied
-revision is dropped before it can touch member state or the wire; the coalescer likewise
-ignores a revision at or below the highest revision it has seen, and that highest revision is
-never reset on flush. Out-of-order async promise resolution therefore cannot regress published
-totals or upgrades.
+Every economy write (`creditWithRevision`) atomically increments the per-account
+`economy_revision` in the same statement and returns the absolute post-write totals with that
+revision. This is still exactly one database write per event — a write-order stamp on the
+existing write, not write-behind, batching or deferred persistence. The hub keeps one guard,
+`lastAppliedRevision`, for economy totals. A result older than the last applied revision is
+dropped before it can touch member state or the wire; the coalescer likewise ignores a revision
+at or below the highest revision it has seen, and that highest revision is never reset on
+flush. Out-of-order async promise resolution therefore cannot regress published totals.
 
-Explicit actions bypass the cadence: a purchase whose economy revision is newest forces an
-immediate flush and cancels that account's pending automatic window, and join-time idle credit
-keeps today's immediate pre-`welcome` `economyUpdate`. Purchase upgrades apply and broadcast
-immediately only when their purchase revision is newer. `upgradesUpdate` and
-`customizationUpdate` remain immediate messages, each encoded once through the account
-fan-out. A coalesced flush with no joined connection of the account returns before encoding,
-so it performs no `JSON.stringify` call and sends nothing.
+Explicit actions bypass the cadence: join-time idle credit keeps today's immediate
+pre-`welcome` `economyUpdate`, and `customizationUpdate` remains an immediate message encoded
+once through the account fan-out. A coalesced flush with no joined connection of the account
+returns before encoding, so it performs no `JSON.stringify` call and sends nothing.
 
 Database writes are unchanged in count and timing: one `creditWithRevision` per accepted
-click and completion (plus the existing join-time idle credit), one `purchaseUpgrade` per
-purchase, and `grantCustomization` once per completion.
+click and completion (plus the existing join-time idle credit) and `grantCustomization` once
+per completion.
 
 ## Reconnect and authority
 
@@ -107,7 +102,7 @@ Batches and coalesced frames are presentation deltas, not state; the server's re
 economy totals are authoritative at all times. The hub keeps **no per-client outbound queue**.
 A member whose socket is closed during a removal window receives no batch; on rejoin its
 `welcome` carries the authoritative `self.removedIds`, the roster entry and the latest applied
-economy and upgrades, and the client replaces its board from that snapshot. `stateSync` after
+economy, and the client replaces its board from that snapshot. `stateSync` after
 an invalid click is likewise a full authoritative board. A missed or dropped batch can
 therefore leave a remote cube visually stale only until the next authoritative snapshot or
 reconnect; it cannot corrupt state.
@@ -211,7 +206,7 @@ then offered to the cadence gate, so a candidate is not guaranteed to reach the 
 | `type` | Candidate at | Exact condition | Extra fields |
 | --- | --- | --- | --- |
 | `levelMilestone` | accepted full-board completion | the completed 1-based cube number is a multiple of `ACTIVITY_MILESTONE_EVERY` (5), starting at cube 5 | `level` |
-| `fastClear` | accepted full-board completion | not a milestone, and the completion meets the existing speed-bonus predicate (`elapsedMs <= (thresholdSeconds(previousGridSize) + speedWindowSeconds(upgrades)) * 1000`) | `level`, `elapsedMs` |
+| `fastClear` | accepted full-board completion | not a milestone, and the completion meets the existing speed-bonus predicate (`elapsedMs <= thresholdSeconds(previousGridSize) * 1000`) | `level`, `elapsedMs` |
 | `cubeCleared` | accepted full-board completion | not a milestone and not a fast clear | `level` |
 | `epicLoot` | successful account `openLootbox` | the drawn part's rarity is `epic`, new or duplicate; rare draws, failed/in-flight opens and guest local opens never qualify | `partId` |
 | `memberJoined` | fresh `join` | recorded after the `welcome`/`memberJoined` transition; a rejoin and a move-in never qualify | — |
@@ -388,12 +383,11 @@ already validated:
 | `cubesCompleted` | `handleCompletion`, after `isComplete` succeeds and the completed 1-based cube number is captured | +1 per accepted `cubeCompleted`, including a completion that executes a cross-server move. An `invalid_completion` and an incomplete board never increment. |
 
 A click that clears a face increments both `clicks` and `facesDestroyed`; the following completion
-increments `cubesCompleted`. Coins are deliberately excluded and no account total is read: coin
-income is upgrade-scaled and only server-authoritative for accounts, while a guest's coins and
-upgrades are local and unknown to the hub, so a coin column would compare unlike values, leak a
-value that is private to each account and rank upgrades rather than play. The snapshot never reads
-`member.economy`, `member.appearance`, `user_economy`, coins, upgrades, customization or
-`accountId`; guests and accounts compete on exactly the same counters and shape.
+increments `cubesCompleted`. Coins are deliberately excluded and no account total is read: coins
+are only server-authoritative for accounts, while a guest's coins are local and unknown to the
+hub, so a coin column would compare unlike values and leak a value that is private to each
+account. The snapshot never reads `member.economy`, `member.appearance`, `user_economy`, coins,
+customization or `accountId`; guests and accounts compete on exactly the same counters and shape.
 
 ### Ranking and totals
 
@@ -421,8 +415,8 @@ A counter or membership change marks that server dirty and schedules exactly one
 the window are included in the pending flush and do not schedule another. At the flush the hub
 builds the snapshot from the server's live members and broadcasts one `leaderboardUpdate` through
 the existing encode-once path (no `except`: the ranking is a server-wide view, so the origin is
-included). A quiet server emits no frame; a rejoin, rotate, purchase, loot open, equip or unequip
-is not a counter change and emits nothing; a socket close (grace start) emits nothing and the
+included). A quiet server emits no frame; a rejoin, rotate, loot open, equip or unequip is not a
+counter change and emits nothing; a socket close (grace start) emits nothing and the
 member stays ranked. A change after a flush starts a new window. The existing 40 ms removal
 batching and 250 ms economy coalescing are independent and unchanged: no per-click leaderboard
 frame, no per-client queue and no global tick is introduced.
@@ -481,17 +475,17 @@ activity feed under `max-width: 720px`, with `max-height: 40vh` (18vh on mobile,
 disabled both by the session's reduced-motion preference (`data-reduced-motion="true"`) and
 independently by `@media (prefers-reduced-motion: reduce)`; reduced motion changes animation only
 and the content stays fully readable. On very short mobile viewports the lower rows may be
-visually clipped behind the upgrades panel (which paints above), while all five rows and the
-totals remain in the DOM and the accessibility tree; the existing panels' placements are
-unchanged.
+visually clipped behind the open customization panel (which paints above), while all five rows
+and the totals remain in the DOM and the accessibility tree; the remaining panels' placements
+are unchanged.
 
 ### Privacy and rollback
 
 Every field is server-issued or hub-derived: `serverId`, the injected-clock `at`, the
 server-issued `playerId`/`name` already published in the roster (guest `Player N` or the account
 username) and integer session counters. No **leaderboard or activity** frame — and no leaderboard
-placement field — carries `accountId`, token, email, IP, coins, upgrade levels, appearance, free
-text or any client-supplied string. Appearance is carried only by the public appearance projection
+placement field — carries `accountId`, token, email, IP, coins, appearance, free text or any
+client-supplied string. Appearance is carried only by the public appearance projection
 (§ Public appearance projection): the `MemberState.appearance` field on server-originated rosters,
 the `memberAppearance` server frame and the guest `setAppearance` report; the leaderboard snapshot
 never reads or carries it. The client catalog still has no leaderboard message, so no client frame
@@ -516,8 +510,8 @@ player-facing terms are in the [glossary](../product/glossary.md#appearance).
 Every **server member**'s equipped **appearance** is a public presentation value within that
 member's server. It travels as an optional `MemberState.appearance` field — a map from the eleven v3
 **part slot** ids to part ids — and as one additive update frame, on the existing encode-once path
-(§ Fan-out). The projection carries no catalog, inventory count, coin, upgrade, `accountId`, token,
-email, IP or free text.
+(§ Fan-out). The projection carries no catalog, inventory count, coin, `accountId`, token, email,
+IP or free text.
 
 ### Field, frames and normalization
 
@@ -562,11 +556,11 @@ frame types.
 | **Account** | Persisted `user_economy.appearance`, seeded at join and rejoin; `equipPart`/`unequipPart` validate the v3 catalog and ownership, persist, update every member of the account, and keep the account-scoped `customizationUpdate` unchanged | **Silent no-op** — no state change, no frame, no error; a forged loadout is impossible |
 | **Guest** | The guest's own report, structurally validated by the codec and normalized against the v3 catalog (unknown and wrong-slot ids are dropped; legacy aliases follow the accepted v1/v2 normalization rules); pinned on the member, never persisted | Accepted within the rate limit; one broadcast only on a real normalized change |
 
-The projection is **equipped appearance only**. Account inventory counts, coins, upgrade levels and
-identity stay private; the public record is the same slot→part-id map that is rendered on screen by
-definition. Guests have no persisted inventory by accepted design (Q-4), so their report is
-cosmetic-only, carries no gameplay advantage and is bounded by the catalog, the entry/size bounds and
-the rate limit.
+The projection is **equipped appearance only**. Account inventory counts, coins and identity stay
+private; the public record is the same slot→part-id map that is rendered on screen by definition.
+Guests have no persisted inventory by accepted design (Q-4), so their report is cosmetic-only,
+carries no gameplay advantage and is bounded by the catalog, the entry/size bounds and the rate
+limit.
 
 ### Bounds and cadence
 

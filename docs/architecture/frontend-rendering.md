@@ -162,7 +162,7 @@ The game view is one stacking context inside `<main>`; the canvas, the CSS ambie
 | --- | --- | --- |
 | Game canvas | `0` | `main > canvas` (`position: relative`) |
 | Ambience | `2` | `.game-ambience` (procedural scanline/vignette/corner glow, `pointer-events: none`, `inset: 0`) |
-| Panels and controls | `3` | every Neon Forge panel surface (HUD, upgrades, activity feed, leaderboard, users list, connection banner, phase announcement, `main > section`), `.user-panel`, `.game-runtime-status`, `.game-runtime-error` |
+| Panels and controls | `3` | every Neon Forge panel surface (HUD, activity feed, leaderboard, users list, connection banner, phase announcement, `main > section`), `.user-panel`, `.game-runtime-status`, `.game-runtime-error` |
 | Support link | 4 | .support-link (bottom-centre; above the panel layer, below the level banner) |
 | Level banner | `5` | `.level-complete` |
 | Reveal spotlight | `20` | the revealing `.customization-panel` (centred spotlight at `min-width: 721px`, bottom sheet at `max-width: 720px`) |
@@ -171,7 +171,7 @@ The game view is one stacking context inside `<main>`; the canvas, the CSS ambie
 
 The reveal is non-modal: there is no full-screen scrim and no `data-reveal-active` on `<main>`. Under reduced motion the ambience scanline animation is `none` and only the static gradients remain.
 
-**Bottom-centre support link (layer 4).** The optional support anchor is a direct `<main>` child, absolutely positioned at `bottom: calc(1rem + env(safe-area-inset-bottom, 0px))` with left/right safe-area insets, `width: fit-content` and `margin-inline: auto` centring (no transform); at `max-width: 720px` it moves to `5rem`. While `main[data-support-link='true']` renders it, the phase announcement moves to `4.5rem` above the desktop link (a 0.75 rem gap over the 44 px button). At `(min-width: 721px) and (max-width: 1024px)` — the clearance band — the link lifts to `5rem`, the announcement returns to `1.5rem`, and the upgrades and customization panels lift to `8.5rem` with max-heights reduced by `7.5rem` and `4.5rem`, preserving their accepted top edges, while the reveal spotlight stays the centred overlay; the band exists so the persistent layer-4 button never covers the always-visible bottom-corner panels (or the hangar toggle) on tablet and small-laptop widths. On the phone band the upgrades, customization and reveal surfaces move to `8.5rem` with max-heights reduced by `3.5rem`.
+**Bottom-centre support link (layer 4).** The optional support anchor is a direct `<main>` child, absolutely positioned at `bottom: calc(1rem + env(safe-area-inset-bottom, 0px))` with left/right safe-area insets, `width: fit-content` and `margin-inline: auto` centring (no transform); at `max-width: 720px` it moves to `5rem`. While `main[data-support-link='true']` renders it, the phase announcement moves to `4.5rem` above the desktop link (a 0.75 rem gap over the 44 px button). At `(min-width: 721px) and (max-width: 1024px)` — the clearance band — the link lifts to `5rem`, the announcement returns to `1.5rem`, and the customization panel lifts to `8.5rem` with its max-height reduced by `4.5rem`, preserving its accepted top edge, while the reveal spotlight stays the centred overlay; the band exists so the persistent layer-4 button never covers the always-visible bottom-corner panel (or the hangar toggle) on tablet and small-laptop widths. On the phone band the customization panel and its reveal sheet move to `8.5rem` with max-heights reduced by `3.5rem`.
 
 ## Loading and code splitting
 
