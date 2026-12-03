@@ -33,6 +33,12 @@ const PREVIOUS_MIGRATIONS = [
   '005_spaceship_customization.sql',
   '006_granular_spaceship_parts.sql',
 ] as const;
+/**
+ * The explicit 001–007 stage for this suite. A pinned list (never "all except 007")
+ * keeps later migrations — including the upgrade-column drop in 008 — out of this
+ * migration's revision assertions.
+ */
+const MIGRATIONS_001_TO_007 = [...PREVIOUS_MIGRATIONS, MIGRATION_NAME] as const;
 const POSTGRES_IMAGE = 'docker.io/library/postgres:16-alpine';
 
 const migrationSql = readFileSync(path.join(HERE, 'migrations', MIGRATION_NAME), 'utf8');
@@ -185,8 +191,15 @@ dbDescribe('migration 007 against PostgreSQL', () => {
     await client.query('CREATE SCHEMA public');
 
     const allMigrations = loadMigrations();
+    const pinnedMigrations = MIGRATIONS_001_TO_007.map((name) => {
+      const migration = allMigrations.find((entry) => entry.name === name);
+      if (migration === undefined) {
+        throw new Error(`missing committed migration: ${name}`);
+      }
+      return migration;
+    });
     appliedInitial = await runMigrations(client, {
-      migrations: allMigrations.filter((migration) => migration.name !== MIGRATION_NAME),
+      migrations: pinnedMigrations.filter((migration) => migration.name !== MIGRATION_NAME),
     });
 
     await client.query(
@@ -206,7 +219,7 @@ dbDescribe('migration 007 against PostgreSQL', () => {
     );
     preColumnCount = before.rows.length;
 
-    appliedSeven = await runMigrations(client);
+    appliedSeven = await runMigrations(client, { migrations: pinnedMigrations });
 
     const meta = await client.query<ColumnMeta>(
       `SELECT data_type, is_nullable, column_default
@@ -249,7 +262,7 @@ dbDescribe('migration 007 against PostgreSQL', () => {
       [FIXTURE_USER],
     );
     rerunRevision = rerun.rows[0]?.economy_revision;
-    appliedAgain = await runMigrations(client);
+    appliedAgain = await runMigrations(client, { migrations: pinnedMigrations });
 
     const db: EconomyDb = {
       async query(text, values) {
@@ -312,47 +325,29 @@ dbDescribe('migration 007 against PostgreSQL', () => {
       economy: { coins: 20.5, clicks: 2, facesDestroyed: 2, cubesDestroyed: 0 },
       revision: 2,
     });
-    expect(await repo.findUpgradesSnapshot(REVISION_USER)).toEqual({
-      upgrades: {},
-      revision: 2,
-    });
-  });
-
-  it('purchaseUpgrade bumps the same revision and the upgrade snapshot reads it atomically', async () => {
-    expect(await repo.purchaseUpgrade(REVISION_USER, 'mini_cube_value', 10, 0)).toEqual({
-      economy: { coins: 10.5, clicks: 2, facesDestroyed: 2, cubesDestroyed: 0 },
-      upgrades: { mini_cube_value: 1 },
-      revision: 3,
-    });
-    expect(await repo.findUpgradesSnapshot(REVISION_USER)).toEqual({
-      upgrades: { mini_cube_value: 1 },
-      revision: 3,
-    });
-    expect(await repo.findUpgradesByUserId(REVISION_USER)).toEqual({ mini_cube_value: 1 });
   });
 
   it('the credit wrapper continues the same revision space on the migrated schema', async () => {
     expect(await repo.credit(REVISION_USER, { clicks: 1 })).toEqual({
-      coins: 10.5,
+      coins: 20.5,
       clicks: 3,
       facesDestroyed: 2,
       cubesDestroyed: 0,
     });
     expect(await repo.findEconomySnapshot(REVISION_USER)).toEqual({
-      economy: { coins: 10.5, clicks: 3, facesDestroyed: 2, cubesDestroyed: 0 },
-      revision: 4,
+      economy: { coins: 20.5, clicks: 3, facesDestroyed: 2, cubesDestroyed: 0 },
+      revision: 3,
     });
     const stored = await client.query<{ economy_revision: string }>(
       'SELECT economy_revision FROM user_economy WHERE user_id = $1',
       [REVISION_USER],
     );
-    expect(stored.rows[0]?.economy_revision).toBe('4');
+    expect(stored.rows[0]?.economy_revision).toBe('3');
   });
 
-  it('the first purchase on a migrated pre-existing row starts at revision 1', async () => {
-    expect(await repo.purchaseUpgrade(FIXTURE_USER, 'mini_cube_value', 1, 0)).toEqual({
-      economy: { coins: 2.25, clicks: 9, facesDestroyed: 4, cubesDestroyed: 2 },
-      upgrades: { mini_cube_value: 1 },
+  it('the first credit on a migrated pre-existing row starts at revision 1', async () => {
+    expect(await repo.creditWithRevision(FIXTURE_USER, { coins: 0.01 })).toEqual({
+      economy: { coins: 3.26, clicks: 9, facesDestroyed: 4, cubesDestroyed: 2 },
       revision: 1,
     });
   });
