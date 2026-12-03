@@ -74,30 +74,6 @@ const ICON_CASES: readonly IconCase[] = [
     shape: '<path d="M12 2.6c2.7 2.5 4.1 5.8 4.1 9.3l2.7 3.4-3.2-.7a6.2 6.2 0 01-7.2 0l-3.2.7 2.7-3.4c0-3.5 1.4-6.8 4.1-9.3z"',
     shapeCount: 3,
   },
-  {
-    name: 'diamond',
-    Icon: icons.DiamondIcon,
-    shape: '<path d="M7.2 3.4h9.6l3.8 5.4L12 20.8 3.4 8.8z"',
-    shapeCount: 2,
-  },
-  {
-    name: 'upgrade-click',
-    Icon: icons.UpgradeClickIcon,
-    shape: '<path d="M6 3.2l10.4 5.7-4.4 1.1-2 4.6z"',
-    shapeCount: 2,
-  },
-  {
-    name: 'upgrade-cube',
-    Icon: icons.UpgradeCubeIcon,
-    shape: '<path d="M8.4 3.4l6 3.2v6.8l-6 3.2-6-3.2V6.6z"',
-    shapeCount: 3,
-  },
-  {
-    name: 'upgrade-speed',
-    Icon: icons.UpgradeSpeedIcon,
-    shape: '<path d="M13.2 2.6L4.8 14.1h6.1L10.8 21.4l8.4-11.5h-6.1z"',
-    shapeCount: 1,
-  },
 ];
 
 describe.each(ICON_CASES)('$name icon', ({ name, Icon, shape, shapeCount }) => {
@@ -137,22 +113,18 @@ describe('className forwarding', () => {
 });
 
 describe('module contract', () => {
-  it('exports exactly the fourteen pinned icon components', () => {
+  it('exports exactly the ten pinned icon components', () => {
     expect(Object.keys(icons).sort()).toEqual([
       'CoinIcon',
       'CubeIcon',
       'CubeLevelIcon',
       'CursorIcon',
-      'DiamondIcon',
       'GearIcon',
       'GroupIcon',
       'KeyIcon',
       'LootboxIcon',
       'ServerIcon',
       'ShipIcon',
-      'UpgradeClickIcon',
-      'UpgradeCubeIcon',
-      'UpgradeSpeedIcon',
     ]);
   });
 

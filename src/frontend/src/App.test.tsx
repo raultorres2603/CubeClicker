@@ -131,36 +131,6 @@ const SHIP_ICON =
   '<path d="M10 18.7l2 2.7 2-2.7"></path>' +
   '</svg>';
 
-/** Exact per-row icons and the cost diamond in the upgrades panel (T6, AC-6). */
-const UPGRADE_CLICK_ICON =
-  ICON_PREFIX +
-  'upgrade-click' +
-  ICON_SUFFIX +
-  '<path d="M6 3.2l10.4 5.7-4.4 1.1-2 4.6z" fill="currentColor" stroke-width="1.1"></path>' +
-  '<path d="M17.4 14.6v6.2M14.3 17.7h6.2"></path>' +
-  '</svg>';
-const UPGRADE_CUBE_ICON =
-  ICON_PREFIX +
-  'upgrade-cube' +
-  ICON_SUFFIX +
-  '<path d="M8.4 3.4l6 3.2v6.8l-6 3.2-6-3.2V6.6z"></path>' +
-  '<path d="M2.4 6.6L8.4 9.8l6-3.2M8.4 9.8v6.8"></path>' +
-  '<path d="M18.6 13v6.6M15.3 16.3h6.6"></path>' +
-  '</svg>';
-const UPGRADE_SPEED_ICON =
-  ICON_PREFIX +
-  'upgrade-speed' +
-  ICON_SUFFIX +
-  '<path d="M13.2 2.6L4.8 14.1h6.1L10.8 21.4l8.4-11.5h-6.1z" fill="currentColor" stroke-width="1.1"></path>' +
-  '</svg>';
-const DIAMOND_ICON =
-  ICON_PREFIX +
-  'diamond' +
-  ICON_SUFFIX +
-  '<path d="M7.2 3.4h9.6l3.8 5.4L12 20.8 3.4 8.8z"></path>' +
-  '<path d="M3.4 8.8h17.2M7.2 3.4L12 8.8l4.8-5.4M12 20.8V8.8"></path>' +
-  '</svg>';
-
 /** The `Users on Server` badge: group icon, decorative live dot, label and count (AC-24). */
 function usersBadge(count: number): string {
   return (
@@ -282,7 +252,6 @@ function sessionFor(
     returnToOwnCube: () => false,
     retryConnection: () => {},
     join: () => {},
-    purchaseUpgrade: () => {},
     openLootbox: () => {},
     equipPart: () => {},
     setPointerTarget: () => {},
@@ -324,7 +293,6 @@ function mutableSession(
     returnToOwnCube: () => false,
     retryConnection: () => {},
     join: () => {},
-    purchaseUpgrade: () => {},
     openLootbox: () => {},
     equipPart: () => {},
     setPointerTarget: () => {},
@@ -413,82 +381,6 @@ function hudMarkup({
   );
 }
 
-type UpgradeRowId = 'mini_cube_value' | 'cube_value' | 'speed_window';
-
-interface UpgradeRowFixture {
-  id: UpgradeRowId;
-  name: string;
-  level: string;
-  effect: string;
-  cost: number;
-}
-
-const ZERO_UPGRADE_ROWS: readonly UpgradeRowFixture[] = [
-  {
-    id: 'mini_cube_value',
-    name: 'Click Power',
-    level: '0/10',
-    effect: '+10% coins per mini-cube',
-    cost: 10,
-  },
-  {
-    id: 'cube_value',
-    name: 'Cube Bonus',
-    level: '0/10',
-    effect: '+10% coins per cube',
-    cost: 50,
-  },
-  {
-    id: 'speed_window',
-    name: 'Quick Hands',
-    level: '0/5',
-    effect: '+2s speed-bonus window',
-    cost: 25,
-  },
-];
-
-const UPGRADE_MAX_LEVEL: Record<UpgradeRowId, number> = {
-  mini_cube_value: 10,
-  cube_value: 10,
-  speed_window: 5,
-};
-
-const UPGRADE_ROW_ICONS: Record<UpgradeRowId, string> = {
-  mini_cube_value: UPGRADE_CLICK_ICON,
-  cube_value: UPGRADE_CUBE_ICON,
-  speed_window: UPGRADE_SPEED_ICON,
-};
-
-/** Exact upgrades panel markup for the zero state rendered by the shell (T9, AC-20). */
-function upgradesPanel(mode: 'guest' | 'account', coins: number): string {
-  const rows = ZERO_UPGRADE_ROWS.map((row) => {
-    const affordable = coins >= row.cost;
-    const pips =
-      '<span class="upgrade-pips" aria-hidden="true">' +
-      '<span class="upgrade-pip" data-filled="false"></span>'.repeat(UPGRADE_MAX_LEVEL[row.id]) +
-      '</span>';
-    return (
-      `<li class="upgrade-row" data-upgrade="${row.id}" data-affordable="${affordable ? 'true' : 'false'}">` +
-      UPGRADE_ROW_ICONS[row.id] +
-      `<span data-name="true">${row.name}</span>` +
-      `<span data-level="true">${row.level}</span>` +
-      `<span data-effect="true">${row.effect}</span>` +
-      DIAMOND_ICON +
-      `<span data-cost="true">${row.cost}</span>` +
-      pips +
-      `<button type="button" class="upgrade-buy" aria-label="Buy"${affordable ? '' : ' disabled=""'}></button>` +
-      '</li>'
-    );
-  }).join('');
-  return (
-    `<section aria-label="Upgrades" class="upgrades-panel" data-mode="${mode}">` +
-    '<h2 class="upgrades-title">Upgrades</h2>' +
-    `<p class="upgrades-balance" data-coins="${coins.toFixed(2)}">Coins ${coins.toFixed(2)}</p>` +
-    `<ul>${rows}</ul>` +
-    '</section>'
-  );
-}
-
 /** Exact CustomizationToggle markup for the welcomed shell (T7). */
 function customizationToggle(open: boolean): string {
   return (
@@ -522,7 +414,6 @@ function shellHtml({
   // `serverId` doubles as the welcomed signal (F7): before the first `welcome` the shell
   // renders the stats without the server line and no users panel at all.
   const welcomed = serverId > 0;
-  const coins = stats.coins ?? 0;
   return (
     '<main data-customization-open="false" data-reduced-motion="' +
     (reducedMotion ? 'true' : 'false') +
@@ -535,7 +426,7 @@ function shellHtml({
       ? hudMarkup({
           clicks: stats.clicks,
           facesDestroyed: stats.facesDestroyed,
-          coins: coins.toFixed(2),
+          coins: (stats.coins ?? 0).toFixed(2),
           cube: levelIndex + 1,
           server: serverId,
         })
@@ -546,7 +437,6 @@ function shellHtml({
         '</section>') +
     banner +
     (welcomed ? userPanel({ memberCount, returnButton }) : '') +
-    (welcomed ? upgradesPanel('guest', coins) : '') +
     (welcomed ? customizationToggle(false) : '') +
     `<div class="phase-announcement" role="status" aria-live="polite">${regionText}</div>` +
     '</main>'
@@ -741,6 +631,21 @@ describe('App', () => {
       '<div class="phase-announcement" role="status" aria-live="polite"></div></main>',
     );
     expect(occurrences(html, 'role="status"')).toBe(1);
+  });
+
+  it('renders no Upgrades heading, panel or buy control in the welcomed shell (AC-2)', () => {
+    const session = sessionFor(snapshotFor('playing'), multiplayerFor());
+    const html = renderToStaticMarkup(<App hasChosen session={session} />);
+
+    expect(html).not.toContain('Upgrades');
+    expect(html).not.toContain('upgrades-panel');
+    expect(html).not.toContain('data-icon="upgrade-');
+    expect(html).not.toContain('data-icon="diamond"');
+
+    render(<App hasChosen session={session} />);
+    expect(screen.queryByRole('heading', { name: 'Upgrades' })).toBeNull();
+    expect(document.querySelector('.upgrades-panel')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
   });
 
   it('binds the HUD to the engine snapshot and the server id to the multiplayer store (AC-11, AC-23)', () => {
@@ -1958,16 +1863,15 @@ describe('App — reveal ownership and shell accessibility (AC-2, AC-11, AC-13, 
     expect(
       screen.getByRole('heading', { level: 2, name: 'Spaceship hangar' }).getAttribute('class'),
     ).toBe('customization-title');
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Upgrades' }).getAttribute('class'),
-    ).toBe('upgrades-title');
     expect(screen.getByRole('region', { name: 'Game statistics' })).toBe(
       document.querySelector('.hud-panel'),
     );
     expect(document.querySelector('.customization-panel')?.getAttribute('aria-label')).toBe(
       'Spaceship customization',
     );
-    expect(document.querySelector('.upgrades-panel')?.getAttribute('aria-label')).toBe('Upgrades');
+    // The removed upgrade shop leaves no heading or panel behind (AC-2).
+    expect(screen.queryByRole('heading', { name: 'Upgrades' })).toBeNull();
+    expect(document.querySelector('.upgrades-panel')).toBeNull();
   });
 });
 
@@ -2089,7 +1993,7 @@ describe('App — coin pop queue (AC-39)', () => {
   });
 });
 
-describe('App — level banner and upgrade pulse (AC-40, AC-43)', () => {
+describe('App — level banner (AC-40)', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -2189,41 +2093,6 @@ describe('App — level banner and upgrade pulse (AC-40, AC-43)', () => {
       vi.advanceTimersByTime(1);
     });
     expect(document.querySelector('[data-level-complete="true"]')).toBeNull();
-  });
-
-  it('pulses the upgraded row for 260 ms without pulsing the panel', async () => {
-    vi.useFakeTimers();
-    const { session, setSnapshot } = mutableSession(
-      snapshotFor('playing', undefined, 0, { upgrades: {} }),
-      multiplayerFor(),
-    );
-    render(<App hasChosen session={session} />);
-    const row = (): HTMLElement | null =>
-      document.querySelector<HTMLElement>('li[data-upgrade="mini_cube_value"]');
-
-    expect(row()?.getAttribute('data-purchased')).toBeNull();
-
-    act(() => {
-      setSnapshot(
-        snapshotFor('playing', undefined, 0, { upgrades: { mini_cube_value: 1 } }),
-      );
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    expect(row()?.getAttribute('data-purchased')).toBe('true');
-    expect(document.querySelector('.upgrades-panel')?.hasAttribute('data-purchased')).toBe(false);
-
-    act(() => {
-      vi.advanceTimersByTime(259);
-    });
-    expect(row()?.getAttribute('data-purchased')).toBe('true');
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(row()?.getAttribute('data-purchased')).toBeNull();
   });
 
   it('renders no perf overlay and never polls the session when VITE_PERF_OVERLAY is unset (AC-19)', () => {
@@ -2408,7 +2277,6 @@ describe('App — donation support link (bottom-centre shell slot)', () => {
     vi.stubEnv('VITE_DONATION_URL', DONATION_PATH_URL);
     const join = vi.fn();
     const retryConnection = vi.fn();
-    const purchaseUpgrade = vi.fn();
     const openLootbox = vi.fn();
     const spectateMember = vi.fn(() => false);
 
@@ -2418,7 +2286,6 @@ describe('App — donation support link (bottom-centre shell slot)', () => {
         session={welcomedSession({
           join,
           retryConnection,
-          purchaseUpgrade,
           openLootbox,
           spectateMember,
         })}
@@ -2429,7 +2296,6 @@ describe('App — donation support link (bottom-centre shell slot)', () => {
     expect(screen.getByRole('main').getAttribute('data-support-link')).toBe('true');
     expect(join).toHaveBeenCalledTimes(0);
     expect(retryConnection).toHaveBeenCalledTimes(0);
-    expect(purchaseUpgrade).toHaveBeenCalledTimes(0);
     expect(openLootbox).toHaveBeenCalledTimes(0);
     expect(spectateMember).toHaveBeenCalledTimes(0);
   });

@@ -72,7 +72,6 @@ describe('MOTION tokens (AC-34)', () => {
       equipPulseMs: 260,
       equipPulseScale: 0.04,
       equipRowFlashMs: 260,
-      upgradePulseMs: 260,
       trailLifetimeMs: 220,
       trailCount: 8,
       shipBankMaxRad: 0.28,
@@ -142,11 +141,11 @@ describe('MOTION tokens (AC-34)', () => {
     expect(MOTION.menuFlickerMs).toBe(120);
     expect(MOTION.menuChromaMs).toBe(90);
     expect(MOTION.tabSwitchMs).toBe(140);
-    // 92 accepted tokens + exactly the four additive menu-motion tokens + the two additive
+    // 91 accepted tokens + exactly the four additive menu-motion tokens + the two additive
     // remote-firing tokens: no key was removed, renamed or added alongside them (every value
     // is pinned by the full-object `toEqual` above, which covers singular and plural
     // spellings alike).
-    expect(Object.keys(MOTION)).toHaveLength(98);
+    expect(Object.keys(MOTION)).toHaveLength(97);
   });
 
   it('pins the destruction and shot headline sums', () => {
@@ -210,7 +209,6 @@ describe('MOTION tokens (AC-34)', () => {
     expect(MOTION.equipPulseMs).toBe(260);
     expect(MOTION.equipPulseScale).toBe(0.04);
     expect(MOTION.equipRowFlashMs).toBe(260);
-    expect(MOTION.upgradePulseMs).toBe(260);
     expect(MOTION.trailLifetimeMs).toBe(220);
     expect(MOTION.trailCount).toBe(8);
   });

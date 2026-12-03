@@ -99,9 +99,6 @@ export type TravelDirection = 'left' | 'right' | 'top' | 'bottom';
  */
 export const TRAVEL_DIRECTIONS: readonly TravelDirection[] = ['left', 'right', 'top', 'bottom'];
 
-/** Server-authoritative upgrade levels mirrored on the client (record of id -> level). */
-export type UpgradeState = Record<string, number>;
-
 /** Spaceship customization state mirrored on the client (guest + adopted from server). */
 export interface CustomizationState {
   lootboxes: number;

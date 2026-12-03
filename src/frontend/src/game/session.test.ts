@@ -49,7 +49,7 @@ import {
   type SessionEnvironment,
   type VisibilitySource,
 } from './session';
-import { FACE_IDS, GRID_SIZE, type EconomyState, type FaceId, type LootboxGrant, type MiniCubeId, type UpgradeState } from './types';
+import { FACE_IDS, GRID_SIZE, type EconomyState, type FaceId, type LootboxGrant, type MiniCubeId } from './types';
 
 /**
  * The hover pick is wrapped so the coalescing contract is observable from the session
@@ -167,7 +167,6 @@ interface FakeEngine {
   nextLevels: NextLevelData[];
   cubeAdoptions: AuthoritativeCubeState[];
   economyAdoptions: EconomyState[];
-  upgradeAdoptions: UpgradeState[];
   spectatingCalls: boolean[];
   clearGrants(): number;
   setSnapshot(snapshot: EngineSnapshot): void;
@@ -564,7 +563,6 @@ function createFakeEngine(
   const nextLevels: NextLevelData[] = [];
   const cubeAdoptions: AuthoritativeCubeState[] = [];
   const economyAdoptions: EconomyState[] = [];
-  const upgradeAdoptions: UpgradeState[] = [];
   const spectatingCalls: boolean[] = [];
   let clearGrantCalls = 0;
   let snapshot = initial;
@@ -625,13 +623,6 @@ function createFakeEngine(
           },
         };
       },
-      adoptUpgrades(upgrades) {
-        upgradeAdoptions.push({ ...upgrades });
-        snapshot = {
-          ...snapshot,
-          upgrades: { ...upgrades },
-        };
-      },
       setSpectating(active) {
         spectatingCalls.push(active);
       },
@@ -648,7 +639,6 @@ function createFakeEngine(
     nextLevels,
     cubeAdoptions,
     economyAdoptions,
-    upgradeAdoptions,
     spectatingCalls,
     clearGrants: () => clearGrantCalls,
     setSnapshot(next) {
@@ -956,7 +946,6 @@ function welcomeMessage(options: {
   activity?: ActivityEvent[];
   leaderboard?: LeaderboardSnapshot;
   economy?: { coins: number; clicks: number; facesDestroyed: number; cubesDestroyed: number };
-  upgrades?: UpgradeState;
   customization?: { lootboxes: number; keys: number; parts: Record<string, number>; appearance: Record<string, string> };
   identity?: WelcomeMessage['identity'];
 } = {}): WelcomeMessage {
@@ -984,7 +973,6 @@ function welcomeMessage(options: {
     ...(options.activity === undefined ? {} : { activity: options.activity }),
     ...(options.leaderboard === undefined ? {} : { leaderboard: options.leaderboard }),
     ...(options.economy === undefined ? {} : { economy: options.economy }),
-    ...(options.upgrades === undefined ? {} : { upgrades: options.upgrades }),
     ...(options.customization === undefined ? {} : { customization: options.customization }),
   };
 }
@@ -1001,7 +989,6 @@ function worldEnteredMessage(options: {
   activity?: ActivityEvent[];
   leaderboard?: LeaderboardSnapshot;
   economy?: { coins: number; clicks: number; facesDestroyed: number; cubesDestroyed: number };
-  upgrades?: UpgradeState;
   customization?: { lootboxes: number; keys: number; parts: Record<string, number>; appearance: Record<string, string> };
 } = {}): WorldEnteredMessage {
   const position = options.position ?? { x: 0, y: 24 };
@@ -1025,7 +1012,6 @@ function worldEnteredMessage(options: {
     ...(options.activity === undefined ? {} : { activity: options.activity }),
     ...(options.leaderboard === undefined ? {} : { leaderboard: options.leaderboard }),
     ...(options.economy === undefined ? {} : { economy: options.economy }),
-    ...(options.upgrades === undefined ? {} : { upgrades: options.upgrades }),
     ...(options.customization === undefined ? {} : { customization: options.customization }),
   };
 }
@@ -5215,27 +5201,12 @@ describe('multiplayer economy adoption (AC-6, AC-11, AC-16, AC-18)', () => {
       cubesDestroyed: 1,
       coins: 5,
     });
+    expect('upgrades' in session.getSnapshot()).toBe(false);
   });
 });
 
-describe('multiplayer upgrades wiring (T9)', () => {
-  it('adopts upgrades from welcome', () => {
-    const engine = createEngine({ online: true, gridSize: 5, random: fixedRandom });
-    const fake = createFakeEnv();
-    const wire = createFakeTransport();
-    const session = createOnlineSession(fake, wire, engine);
-    session.attach(fake.canvas.surface);
-    wire.emitStatus('connected');
-    wire.emit(
-      welcomeMessage({
-        upgrades: { mini_cube_value: 2 },
-        roster: [selfMember(), member()],
-      }),
-    );
-    expect(session.getSnapshot().upgrades).toEqual({ mini_cube_value: 2 });
-  });
-
-  it('adopts upgrades from worldEntered', () => {
+describe('multiplayer upgrade removal (AC-3, AC-12)', () => {
+  it('welcome carries no upgrades and the engine snapshot exposes none', () => {
     const engine = createEngine({ online: true, gridSize: 5, random: fixedRandom });
     const fake = createFakeEnv();
     const wire = createFakeTransport();
@@ -5243,61 +5214,14 @@ describe('multiplayer upgrades wiring (T9)', () => {
     session.attach(fake.canvas.surface);
     wire.emitStatus('connected');
     wire.emit(welcomeMessage({ roster: [selfMember(), member()] }));
-    fake.scheduler.tick(0);
-    tapOn(fake.canvas, 400, 400);
-    fake.scheduler.tick(16);
-    wire.emit(
-      worldEnteredMessage({
-        upgrades: { cube_value: 1 },
-        roster: [selfMember({ position: { x: 0, y: 24 }, levelIndex: 1, gridSize: 4 }), member()],
-      }),
-    );
-    expect(session.getSnapshot().upgrades).toEqual({ cube_value: 1 });
+
+    expect('upgrades' in session.getSnapshot()).toBe(false);
+    expect(session.getSnapshot().stats).toEqual({ clicks: 0, facesDestroyed: 0 });
   });
 
-  it('adopts upgrades from upgradesUpdate and publishes', () => {
-    const engine = createEngine({ online: true, gridSize: 5, random: fixedRandom });
-    const fake = createFakeEnv();
-    const wire = createFakeTransport();
-    const session = createOnlineSession(fake, wire, engine);
-    session.attach(fake.canvas.surface);
-    wire.emitStatus('connected');
-    wire.emit(welcomeMessage({ roster: [selfMember(), member()] }));
-    const listener = vi.fn();
-    session.subscribe(listener);
-    wire.emit({ type: 'upgradesUpdate', upgrades: { speed_window: 3 } });
-    expect(session.getSnapshot().upgrades).toEqual({ speed_window: 3 });
-    expect(listener).toHaveBeenCalled();
-  });
-
-  it('sends purchaseUpgrade for accounts', () => {
-    const engine = createEngine({ online: true, gridSize: 5, random: fixedRandom });
-    const fake = createFakeEnv();
-    const wire = createFakeTransport();
-    const session = createOnlineSession(fake, wire, engine);
-    session.attach(fake.canvas.surface);
-    wire.emitStatus('connected');
-    wire.emit(welcomeMessage({ roster: [selfMember(), member()] }));
-    session.join('account');
-    session.purchaseUpgrade('cube_value');
-    expect(wire.sent).toContainEqual({ type: 'purchaseUpgrade', upgradeId: 'cube_value' });
-  });
-
-  it('applies guest local purchase', () => {
-    const engine = createEngine({ online: true, gridSize: 5, random: fixedRandom });
-    // seed coins
-    engine.adoptEconomy({ coins: 100, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 });
-    const fake = createFakeEnv();
-    const wire = createFakeTransport();
-    const session = createOnlineSession(fake, wire, engine);
-    session.attach(fake.canvas.surface);
-    wire.emitStatus('connected');
-    wire.emit(welcomeMessage({ roster: [selfMember(), member()] }));
-    // default joinedMode guest
-    session.purchaseUpgrade('mini_cube_value');
-    expect(session.getSnapshot().stats.coins).toBe(90);
-    expect(session.getSnapshot().upgrades).toEqual({ mini_cube_value: 1 });
-    expect(wire.sent).toEqual([]);
+  it('exposes no purchaseUpgrade command', () => {
+    const session = createGameSession();
+    expect('purchaseUpgrade' in session).toBe(false);
   });
 
   it('propagates mode on join', () => {

@@ -96,11 +96,6 @@ import {
   thresholdSeconds,
 } from './economy';
 import {
-  cubeMultiplier,
-  miniCubeMultiplier,
-  speedWindowSeconds,
-} from './upgrades';
-import {
   defaultPartForSlotV3,
   isValidPartIdV3,
   isValidSlotIdV3,
@@ -132,7 +127,6 @@ import {
   type MiniCubeId,
   type Phase,
   type TravelDirection,
-  type UpgradeState,
   type CustomizationState,
 } from './types';
 
@@ -254,12 +248,6 @@ export interface EngineSnapshot {
   /** True while the camera rests over another member's cube and every game input is gated. */
   spectating?: boolean;
   reducedMotion: boolean;
-  /**
-   * Upgrade levels held by the engine. Optional on the base contract for source
-   * compatibility with pre-upgrade snapshot fakes; always populated by
-   * {@link createEngine}.
-   */
-  upgrades?: UpgradeState;
   customization?: CustomizationState;
   /**
    * The reveal metadata of the most recent lootbox grant (AC-32); `null` before the first
@@ -277,7 +265,6 @@ export interface OnlineEngineSnapshot extends EngineSnapshot {
   travelKind: TravelKind | null;
   travelDestination: Position | null;
   spectating: boolean;
-  upgrades: UpgradeState;
   customization: CustomizationState;
   lastLootboxGrant: LootboxGrant | null;
 }
@@ -330,8 +317,6 @@ export interface GameEngine {
   adoptCubeState?(cube: AuthoritativeCubeState): void;
   /** Reconciles coins/stats to the server's absolute totals. */
   adoptEconomy?(economy: EconomyState): void;
-  /** Replaces the engine's upgrade levels with the carried absolute map. */
-  adoptUpgrades?(upgrades: UpgradeState): void;
   /**
    * Replaces the engine's customization state with the carried absolute state. The state is
    * normalized (legacy ids/appearance values map to the v3 catalog) because a restored or
@@ -374,7 +359,6 @@ export interface OnlineGameEngine extends GameEngine {
   cancelTravel(): void;
   adoptCubeState(cube: AuthoritativeCubeState): void;
   adoptEconomy(economy: EconomyState): void;
-  adoptUpgrades(upgrades: UpgradeState): void;
   adoptCustomization(state: CustomizationState): void;
   adoptAppearance(appearance: Record<string, string>): void;
   openLootbox(): LootboxGrant | null;
@@ -598,7 +582,6 @@ export function createEngine(options: EngineOptions = {}): OnlineGameEngine {
   let pendingBoardReplay: { removedIds: MiniCubeId[]; clearedFaceIds: FaceId[] } | null = null;
   let boardReplayArmed = false;
   let spectating = false;
-  let upgrades: UpgradeState = {};
   let customization: CustomizationState = { lootboxes: 0, keys: 0, parts: {}, appearance: {} };
   /** The latest reveal metadata and its client-owned monotonic sequence (AC-32). */
   let lastLootboxGrant: LootboxGrant | null = null;
@@ -659,7 +642,6 @@ export function createEngine(options: EngineOptions = {}): OnlineGameEngine {
       travelDestination,
       spectating,
       reducedMotion,
-      upgrades,
       customization,
       lastLootboxGrant,
     };
@@ -772,7 +754,7 @@ export function createEngine(options: EngineOptions = {}): OnlineGameEngine {
     }
     board = removal.board;
     progression = recordClick(progression);
-    progression = recordCoins(progression, roundCoins(COINS_PER_MINI_CUBE * miniCubeMultiplier(upgrades)));
+    progression = recordCoins(progression, roundCoins(COINS_PER_MINI_CUBE));
     const faceId = faceIdOf(id);
     intents.push({ kind: 'explosion', id, faceId, burst: explosionBurst() });
     if (removal.faceCleared) {
@@ -782,13 +764,9 @@ export function createEngine(options: EngineOptions = {}): OnlineGameEngine {
     // Cube completion: the last mini-cube of the last face just cleared.
     const fullyCleared = board.faces.every((face) => face.miniCubes.length === 0);
     if (fullyCleared) {
-      const speedBonus =
-        cubeElapsedMs <= (thresholdSeconds(gridSize) + speedWindowSeconds(upgrades)) * 1000;
+      const speedBonus = cubeElapsedMs <= thresholdSeconds(gridSize) * 1000;
       const multiplier = speedBonus ? SPEED_BONUS_MULTIPLIER : 1;
-      progression = recordCoins(
-        progression,
-        roundCoins(COINS_PER_CUBE * cubeMultiplier(upgrades) * multiplier),
-      );
+      progression = recordCoins(progression, roundCoins(COINS_PER_CUBE * multiplier));
       progression = recordCubeDestroyed(progression);
       customization = {
         lootboxes: customization.lootboxes + 1,
@@ -1247,11 +1225,6 @@ export function createEngine(options: EngineOptions = {}): OnlineGameEngine {
           coins: economy.coins,
         },
       };
-      invalidate();
-    },
-
-    adoptUpgrades(next: UpgradeState): void {
-      upgrades = next;
       invalidate();
     },
 

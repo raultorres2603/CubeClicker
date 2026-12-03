@@ -2612,7 +2612,6 @@ describe('motion map (AC-32)', () => {
       ['--motion-banner-halo-ms', 'bannerHaloMs'],
       ['--motion-equip-row-ms', 'equipRowFlashMs'],
       ['--motion-equip-pulse-ms', 'equipPulseMs'],
-      ['--motion-upgrade-pulse-ms', 'upgradePulseMs'],
       ['--motion-ui-panel-enter-ms', 'uiPanelEnterMs'],
       ['--motion-ui-button-press-ms', 'uiButtonPressMs'],
       ['--motion-ui-glow-pulse-ms', 'uiGlowPulseMs'],

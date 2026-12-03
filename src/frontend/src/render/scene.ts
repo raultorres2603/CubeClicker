@@ -172,8 +172,8 @@ export const COSMIC_ANCHOR_OFFSET_X = 6;
 /**
  * Presentation-only screen-up offset added to the camera anchor of the cosmic backdrop
  * group (T16). The hero ship becomes camera-relative `(15, 1.5, -14)`, so its 1280×720
- * projection clears the bottom-right upgrades panel. It carries no game or protocol state
- * and consumes no `random` draw.
+ * projection clears the remaining bottom-corner HUD chrome. It carries no game or
+ * protocol state and consumes no `random` draw.
  */
 export const COSMIC_ANCHOR_OFFSET_Y = 4;
 
