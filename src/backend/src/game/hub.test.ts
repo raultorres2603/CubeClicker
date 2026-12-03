@@ -17,7 +17,7 @@ import { InMemoryEconomyRepository } from '../auth/economy-repository.js';
 import type { EconomyDelta, EconomySnapshot } from '../auth/economy-repository.js';
 import { createServerRegistry, type ServerRegistry } from './servers.js';
 import type { CustomizationState, PartIdV2 } from './parts-v2.js';
-import { COINS_PER_MINI_CUBE, COINS_PER_CUBE, thresholdSeconds, roundCoins, IDLE_CAP_MS, idleCoins } from './economy.js';
+import { thresholdSeconds, IDLE_CAP_MS, idleCoins } from './economy.js';
 
 /** A fake {@link Peer}: records sent frames and lets tests drive the transport events. */
 class FakePeer implements Peer {
@@ -149,15 +149,13 @@ class CountingRegistry implements ServerRegistry {
 }
 
 /**
- * In-memory repository that can hold a credit/purchase **result** after the write already
+ * In-memory repository that can hold a credit **result** after the write already
  * happened, so tests can resolve two async writes out of order (AC-29).
  */
 class DeferredEconomyRepository extends InMemoryEconomyRepository {
   readonly creditDeltas: EconomyDelta[] = [];
   private creditHold: Promise<void> | null = null;
   private releaseCredit: (() => void) | null = null;
-  private purchaseHold: Promise<void> | null = null;
-  private releasePurchase: (() => void) | null = null;
 
   /** Holds the next `creditWithRevision` result; returns its release. */
   holdNextCredit(): () => void {
@@ -170,17 +168,6 @@ class DeferredEconomyRepository extends InMemoryEconomyRepository {
     };
   }
 
-  /** Holds the next `purchaseUpgrade` result; returns its release. */
-  holdNextPurchase(): () => void {
-    this.purchaseHold = new Promise<void>((resolve) => {
-      this.releasePurchase = resolve;
-    });
-    return () => {
-      this.releasePurchase?.();
-      this.releasePurchase = null;
-    };
-  }
-
   override async creditWithRevision(userId: string, delta: EconomyDelta): Promise<EconomySnapshot> {
     this.creditDeltas.push({ ...delta });
     const snapshot = await super.creditWithRevision(userId, delta);
@@ -190,21 +177,6 @@ class DeferredEconomyRepository extends InMemoryEconomyRepository {
       await hold;
     }
     return snapshot;
-  }
-
-  override async purchaseUpgrade(
-    userId: string,
-    upgradeId: Parameters<InMemoryEconomyRepository['purchaseUpgrade']>[1],
-    cost: number,
-    currentLevel: number,
-  ): Promise<Awaited<ReturnType<InMemoryEconomyRepository['purchaseUpgrade']>>> {
-    const result = await super.purchaseUpgrade(userId, upgradeId, cost, currentLevel);
-    const hold = this.purchaseHold;
-    if (hold !== null) {
-      this.purchaseHold = null;
-      await hold;
-    }
-    return result;
   }
 }
 
@@ -1907,7 +1879,7 @@ describe('account economy (T3)', () => {
     expect(welcome.economy).toEqual({ coins: 1.25, clicks: 3, facesDestroyed: 2, cubesDestroyed: 1 });
   });
 
-  it('credits mini-cube coins + click on valid explode and broadcasts economyUpdate to joined account connections', async () => {
+  it('credits the base mini-cube economy once to both joined tabs with one byte-identical frame and no upgrade frame', async () => {
     const repo = new InMemoryEconomyRepository();
     const h = createAccountHarness(repo);
     const first = h.connect('u1', 'alice');
@@ -1921,10 +1893,19 @@ describe('account economy (T3)', () => {
     explode(first, 'front:0:0');
     await settleEconomy(h);
 
-    const expected = { type: 'economyUpdate', coins: COINS_PER_MINI_CUBE, clicks: 1, facesDestroyed: 0, cubesDestroyed: 0 };
-    // round coins to 2 decimals already
-    expect(onlyType(first, 'economyUpdate')).toEqual(expected);
-    expect(onlyType(second, 'economyUpdate')).toEqual(expected);
+    const expectedText =
+      '{"type":"economyUpdate","coins":0.1,"clicks":1,"facesDestroyed":0,"cubesDestroyed":0}';
+    expect(sentTextsOfType(first, 'economyUpdate')).toEqual([expectedText]);
+    expect(sentTextsOfType(second, 'economyUpdate')).toEqual([expectedText]);
+    for (const peer of [first, second]) {
+      expect(peer.sent.some((text) => text.includes('upgradesUpdate'))).toBe(false);
+    }
+    expect(await repo.findByUserId('u1')).toEqual({
+      coins: 0.1,
+      clicks: 1,
+      facesDestroyed: 0,
+      cubesDestroyed: 0,
+    });
   });
 
   it('increments facesDestroyed when an explode clears a face', async () => {
@@ -1954,7 +1935,7 @@ describe('account economy (T3)', () => {
   });
 
   it('credits completion with speed bonus when fast', async () => {
-    const repo = new InMemoryEconomyRepository();
+    const repo = new DeferredEconomyRepository();
     const h = createAccountHarness(repo);
     const peer = h.connect();
     h.join(peer);
@@ -1968,13 +1949,15 @@ describe('account economy (T3)', () => {
     peer.receive(JSON.stringify({ type: 'cubeCompleted', level: 0 }));
     await settleEconomy(h);
 
+    // AC-6: the completion itself credits exactly 10 (5 × 2 speed bonus).
+    expect(repo.creditDeltas.at(-1)).toEqual({ coins: 10, cubesDestroyed: 1 });
     const update = onlyType(peer, 'economyUpdate');
-    expect(update.coins).toBe(roundCoins(54 * COINS_PER_MINI_CUBE + COINS_PER_CUBE * 2));
+    expect(update.coins).toBe(15.4); // 54 minis × 0.1 + 10
     expect(update.cubesDestroyed).toBe(1);
   });
 
-  it('credits completion without speed bonus when slow', async () => {
-    const repo = new InMemoryEconomyRepository();
+  it('credits completion with exactly 5 one millisecond past the speed threshold', async () => {
+    const repo = new DeferredEconomyRepository();
     const h = createAccountHarness(repo);
     const peer = h.connect();
     h.join(peer);
@@ -1983,12 +1966,15 @@ describe('account economy (T3)', () => {
     await flush();
     peer.clear();
 
-    h.setNow(100_000); // elapsed large
+    // AC-7: grid 3 qualifies through exactly 15,000 ms; 15,001 ms does not.
+    h.setNow(thresholdSeconds(3) * 1000 + 1);
     peer.receive(JSON.stringify({ type: 'cubeCompleted', level: 0 }));
     await settleEconomy(h);
 
+    // AC-6: the completion itself credits exactly 5 (no speed bonus).
+    expect(repo.creditDeltas.at(-1)).toEqual({ coins: 5, cubesDestroyed: 1 });
     const update = onlyType(peer, 'economyUpdate');
-    expect(update.coins).toBe(roundCoins(54 * COINS_PER_MINI_CUBE + COINS_PER_CUBE));
+    expect(update.coins).toBe(10.4); // 54 minis × 0.1 + 5
   });
 
   it('guest join does not call repo or broadcast economyUpdate', async () => {
@@ -2015,7 +2001,7 @@ describe('account economy (T3)', () => {
   });
 
   it('boundary: exactly at threshold qualifies for speed bonus', async () => {
-    const repo = new InMemoryEconomyRepository();
+    const repo = new DeferredEconomyRepository();
     const h = createAccountHarness(repo);
     const peer = h.connect();
     h.join(peer);
@@ -2030,8 +2016,10 @@ describe('account economy (T3)', () => {
     peer.receive(JSON.stringify({ type: 'cubeCompleted', level: 0 }));
     await settleEconomy(h);
 
+    // AC-7: 15,000 ms is inclusive, so the completion credits 10.
+    expect(repo.creditDeltas.at(-1)).toEqual({ coins: 10, cubesDestroyed: 1 });
     const update = onlyType(peer, 'economyUpdate');
-    expect(update.coins).toBe(roundCoins(54 * COINS_PER_MINI_CUBE + COINS_PER_CUBE * 2));
+    expect(update.coins).toBe(15.4);
   });
 });
 
@@ -2089,7 +2077,8 @@ describe('idle accrual (T4)', () => {
     h.join(peer);
     await h.flush();
     const welcome = welcomeOf(peer);
-    const expectedCoins = roundCoins(5 + idleCoins(120_000, {}));
+    // AC-8: 5 seeded coins + 120 s × 0.01/s unmultiplied = 6.2.
+    const expectedCoins = 6.2;
     expect(welcome.economy.coins).toBe(expectedCoins);
     expect(welcome.economy.clicks).toBe(0);
     expect(welcome.economy.facesDestroyed).toBe(0);
@@ -2124,21 +2113,8 @@ describe('idle accrual (T4)', () => {
     h.join(peer);
     await h.flush();
     const welcome = welcomeOf(peer);
-    expect(welcome.economy.coins).toBe(idleCoins(IDLE_CAP_MS, {}));
-    expect(idleCoins(IDLE_CAP_MS + 100_000, {})).toBe(idleCoins(IDLE_CAP_MS, {}));
-  });
-
-  it('applies mini-cube upgrade multiplier to idle accrual', async () => {
-    const h = createIdleHarness();
-    await h.repo.credit('u1', { coins: 10 });
-    await h.repo.purchaseUpgrade('u1', 'mini_cube_value', 10, 0);
-    await h.repo.touchLastSeen('u1', 0, null);
-    h.setNow(60_000);
-    const peer = h.connect();
-    h.join(peer);
-    await h.flush();
-    const welcome = welcomeOf(peer);
-    expect(welcome.economy.coins).toBe(idleCoins(60_000, { mini_cube_value: 1 }));
+    expect(welcome.economy.coins).toBe(288);
+    expect(idleCoins(IDLE_CAP_MS + 100_000)).toBe(288);
   });
 
   it('guest join performs no touch or accrual and welcome economy is zero', async () => {
@@ -2229,7 +2205,7 @@ describe('idle accrual (T4)', () => {
     p1.receive(JSON.stringify({ type: 'join' }));
     p2.receive(JSON.stringify({ type: 'join' }));
     await h.flush();
-    const expected = idleCoins(120_000, {});
+    const expected = idleCoins(120_000);
     expect((await h.repo.findByUserId('u1'))!.coins).toBe(expected);
   });
 });
@@ -3950,23 +3926,9 @@ describe('encode-once fan-out (T3-B)', () => {
       '{"type":"economyUpdate","coins":100.1,"clicks":1,"facesDestroyed":0,"cubesDestroyed":0}';
     for (const peer of peers) {
       expect(sentTextsOfType(peer, 'economyUpdate')).toEqual([economyText]);
+      expect(peer.sent.some((text) => text.includes('upgradesUpdate'))).toBe(false);
     }
     for (const peer of peers) {
-      peer.clear();
-    }
-
-    stringify.mockClear();
-    peers[0]!.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-    await drainMicrotasks();
-
-    expect(encodeCallsFor(stringify, 'upgradesUpdate')).toHaveLength(1);
-    expect(encodeCallsFor(stringify, 'economyUpdate')).toHaveLength(1);
-    const upgradesText = '{"type":"upgradesUpdate","upgrades":{"mini_cube_value":1}}';
-    const purchaseEconomyText =
-      '{"type":"economyUpdate","coins":90.1,"clicks":1,"facesDestroyed":0,"cubesDestroyed":0}';
-    for (const peer of peers) {
-      expect(sentTextsOfType(peer, 'upgradesUpdate')).toEqual([upgradesText]);
-      expect(sentTextsOfType(peer, 'economyUpdate')).toEqual([purchaseEconomyText]);
       peer.clear();
     }
 
@@ -4351,39 +4313,6 @@ describe('economy coalescing and revision ordering (T3-B)', () => {
     });
   });
 
-  it('flushes a purchase immediately and cancels the automatic window (AC-21)', async () => {
-    const repo = new InMemoryEconomyRepository();
-    await repo.creditWithRevision('u1', { coins: 100 });
-    const h = createAccountHarness(repo);
-    const peer = h.connect();
-    h.join(peer);
-    await drainMicrotasks();
-    peer.clear();
-
-    peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-    await drainMicrotasks();
-    expect(onlyType(peer, 'upgradesUpdate')).toEqual({
-      type: 'upgradesUpdate',
-      upgrades: { mini_cube_value: 1 },
-    });
-    expect(onlyType(peer, 'economyUpdate')).toEqual({
-      type: 'economyUpdate',
-      coins: 90,
-      clicks: 0,
-      facesDestroyed: 0,
-      cubesDestroyed: 0,
-    });
-
-    h.advance(ECONOMY_BROADCAST_INTERVAL_MS);
-    expect(peer.messages().filter((message) => message.type === 'economyUpdate')).toHaveLength(1);
-    expect(await repo.findByUserId('u1')).toEqual({
-      coins: 90,
-      clicks: 0,
-      facesDestroyed: 0,
-      cubesDestroyed: 0,
-    });
-  });
-
   it('keeps the join idle credit as an immediate pre-welcome frame (AC-21)', async () => {
     const repo = new InMemoryEconomyRepository();
     await repo.creditWithRevision('u1', { coins: 5 });
@@ -4403,122 +4332,6 @@ describe('economy coalescing and revision ordering (T3-B)', () => {
       facesDestroyed: 0,
       cubesDestroyed: 0,
     });
-  });
-
-  it('drops a late older purchase and keeps the newer multiplier for later credits (AC-29c)', async () => {
-    const repo = new DeferredEconomyRepository();
-    await repo.creditWithRevision('u1', { coins: 100 });
-    const h = createAccountHarness(repo);
-    const peer = h.connect();
-    h.join(peer);
-    await drainMicrotasks();
-    peer.clear();
-
-    const release = repo.holdNextPurchase();
-    peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-    await drainMicrotasks();
-    peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-    await drainMicrotasks();
-    expect(onlyType(peer, 'upgradesUpdate')).toEqual({
-      type: 'upgradesUpdate',
-      upgrades: { mini_cube_value: 2 },
-    });
-
-    release();
-    await drainMicrotasks();
-    expect(peer.messages().filter((message) => message.type === 'upgradesUpdate')).toHaveLength(1);
-    expect(onlyType(peer, 'upgradesUpdate')).toEqual({
-      type: 'upgradesUpdate',
-      upgrades: { mini_cube_value: 2 },
-    });
-    const stored = await repo.findByUserId('u1');
-    expect(stored).toEqual({
-      coins: 70,
-      clicks: 0,
-      facesDestroyed: 0,
-      cubesDestroyed: 0,
-    });
-    expect(onlyType(peer, 'economyUpdate')).toEqual({ type: 'economyUpdate', ...stored });
-
-    peer.clear();
-    explode(peer, 'front:0:0');
-    await drainMicrotasks();
-    expect(repo.creditDeltas.at(-1)).toEqual({
-      coins: 0.12,
-      clicks: 1,
-      facesDestroyed: 0,
-    });
-  });
-
-  it('applies a newest purchase upgrades after a newer credit without regressing economy (AC-29b)', async () => {
-    const repo = new DeferredEconomyRepository();
-    await repo.creditWithRevision('u1', { coins: 100 });
-    const h = createAccountHarness(repo);
-    const peer = h.connect();
-    h.join(peer);
-    await drainMicrotasks();
-    peer.clear();
-
-    const release = repo.holdNextPurchase();
-    peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-    await drainMicrotasks();
-    explode(peer, 'front:0:0');
-    await drainMicrotasks();
-    expect(peer.messages().filter((message) => message.type === 'economyUpdate')).toEqual([]);
-
-    release();
-    await drainMicrotasks();
-    expect(onlyType(peer, 'upgradesUpdate')).toEqual({
-      type: 'upgradesUpdate',
-      upgrades: { mini_cube_value: 1 },
-    });
-    expect(peer.messages().filter((message) => message.type === 'economyUpdate')).toEqual([]);
-
-    h.advance(ECONOMY_BROADCAST_INTERVAL_MS);
-    const stored = await repo.findByUserId('u1');
-    expect(stored).toEqual({
-      coins: 90.1,
-      clicks: 1,
-      facesDestroyed: 0,
-      cubesDestroyed: 0,
-    });
-    expect(onlyType(peer, 'economyUpdate')).toEqual({ type: 'economyUpdate', ...stored });
-    expect(peer.messages().filter((message) => message.type === 'upgradesUpdate')).toHaveLength(1);
-  });
-
-  it('drops a credit that resolves after a newer purchase flush (AC-29 race)', async () => {
-    const repo = new DeferredEconomyRepository();
-    await repo.creditWithRevision('u1', { coins: 100 });
-    const h = createAccountHarness(repo);
-    const peer = h.connect();
-    h.join(peer);
-    await drainMicrotasks();
-    peer.clear();
-
-    const release = repo.holdNextCredit();
-    explode(peer, 'front:0:0');
-    await drainMicrotasks();
-    peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-    await drainMicrotasks();
-
-    const stored = await repo.findByUserId('u1');
-    expect(stored).toEqual({
-      coins: 90.1,
-      clicks: 1,
-      facesDestroyed: 0,
-      cubesDestroyed: 0,
-    });
-    expect(onlyType(peer, 'upgradesUpdate')).toEqual({
-      type: 'upgradesUpdate',
-      upgrades: { mini_cube_value: 1 },
-    });
-    expect(onlyType(peer, 'economyUpdate')).toEqual({ type: 'economyUpdate', ...stored });
-
-    release();
-    await drainMicrotasks();
-    h.advance(ECONOMY_BROADCAST_INTERVAL_MS);
-    expect(peer.messages().filter((message) => message.type === 'economyUpdate')).toHaveLength(1);
-    expect(onlyType(peer, 'economyUpdate')).toEqual({ type: 'economyUpdate', ...stored });
   });
 
   it('returns before encoding when a coalesced flush has no joined connection (AC-22)', async () => {
@@ -4595,7 +4408,6 @@ describe('economy coalescing and revision ordering (T3-B)', () => {
     expect(second.messages().filter((message) => message.type === 'economyUpdate')).toEqual([]);
     expect(h.hub.revisionStateForTesting()).toEqual({
       economyRevisions: 1,
-      upgradeRevisions: 1,
     });
   });
 });
@@ -4613,14 +4425,12 @@ describe('shutdown guard (T3-B)', () => {
     await drainMicrotasks();
     expect(h.hub.revisionStateForTesting()).toEqual({
       economyRevisions: 1,
-      upgradeRevisions: 1,
     });
     expect(vi.getTimerCount()).toBeGreaterThan(0);
 
     h.hub.close();
     expect(h.hub.revisionStateForTesting()).toEqual({
       economyRevisions: 0,
-      upgradeRevisions: 0,
     });
     expect(vi.getTimerCount()).toBe(0);
     expect(h.hub.connectionCount()).toBe(0);
@@ -4657,7 +4467,6 @@ describe('shutdown guard (T3-B)', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(h.hub.revisionStateForTesting()).toEqual({
       economyRevisions: 0,
-      upgradeRevisions: 0,
     });
   });
 
@@ -4691,7 +4500,6 @@ describe('shutdown guard (T3-B)', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(hub.revisionStateForTesting()).toEqual({
       economyRevisions: 0,
-      upgradeRevisions: 0,
     });
   });
 
@@ -5248,30 +5056,6 @@ describe('runtime observability (T2)', () => {
       h.hub.close();
       releaseAfterClose();
       await drainMicrotasks();
-      expect(sampleValue(h.metrics, 'cubeclicker_economy_revision_rejections_total')).toBe(1);
-    });
-
-    it('counts a late older purchase on both revision guards (AC-15)', async () => {
-      const repo = new DeferredEconomyRepository();
-      await repo.creditWithRevision('u1', { coins: 100 });
-      const h = createObservabilityHarness({}, { economy: repo });
-      const peer = h.connect('req-a', { userId: 'u1', username: 'alice', verified: true });
-      h.join(peer);
-      await drainMicrotasks();
-      peer.clear();
-
-      const release = repo.holdNextPurchase();
-      peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-      await drainMicrotasks();
-      peer.receive('{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}');
-      await drainMicrotasks();
-      expect(sampleValue(h.metrics, 'cubeclicker_upgrade_revision_rejections_total')).toBe(0);
-      expect(sampleValue(h.metrics, 'cubeclicker_economy_revision_rejections_total')).toBe(0);
-
-      release();
-      await drainMicrotasks();
-
-      expect(sampleValue(h.metrics, 'cubeclicker_upgrade_revision_rejections_total')).toBe(1);
       expect(sampleValue(h.metrics, 'cubeclicker_economy_revision_rejections_total')).toBe(1);
     });
   });
@@ -7163,7 +6947,7 @@ describe('server live leaderboard (server-live-leaderboard)', () => {
     expect(leaderboardFrames(resumed)).toEqual([]);
   });
 
-  it('emits nothing for a purchase, a loot open or an equip (AC-10)', async () => {
+  it('emits nothing for a loot open or an equip (AC-10)', async () => {
     const repo = new InMemoryEconomyRepository();
     await repo.creditWithRevision('u1', { coins: 100 });
     await repo.grantCustomization('u1', { lootboxes: 1, keys: 1 });
@@ -7174,8 +6958,6 @@ describe('server live leaderboard (server-live-leaderboard)', () => {
     h.advance(1000);
     peer.clear();
 
-    peer.receive(JSON.stringify({ type: 'purchaseUpgrade', upgradeId: 'mini_cube_value' }));
-    await h.flush();
     peer.receive(JSON.stringify({ type: 'openLootbox' }));
     await h.flush();
     const reveal = onlyType(peer, 'lootboxOpened');

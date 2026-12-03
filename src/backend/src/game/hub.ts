@@ -87,7 +87,6 @@ import {
   pongMessage,
   stateSyncMessage,
   economyUpdateMessage,
-  upgradesUpdateMessage,
   welcomeMessage,
   worldEnteredMessage,
   leaderboardUpdateMessage,
@@ -102,7 +101,6 @@ import {
   type MiniCubeId,
   type Placement,
   type ServerMessage,
-  type UpgradeState,
   type CustomizationState,
   type LeaderboardSnapshot,
   customizationUpdateMessage,
@@ -139,15 +137,6 @@ import {
   thresholdSeconds,
   idleCoins,
 } from './economy.js';
-import {
-  miniCubeMultiplier,
-  cubeMultiplier,
-  speedWindowSeconds,
-  isValidUpgradeId,
-  upgradeLevel,
-  upgradeCost,
-  UPGRADE_CATALOG,
-} from './upgrades.js';
 import {
   defaultPartForSlotV3,
   isValidPartIdV3,
@@ -328,10 +317,10 @@ export interface GameHub {
   /** Clears every hub-owned timer and forgets the connections (app shutdown). */
   close(): void;
   /**
-   * Test-only observability: the number of entries in the two revision guards.
+   * Test-only observability: the number of entries in the economy revision guard.
    * Has no production caller (AC-29/AC-30).
    */
-  revisionStateForTesting(): { economyRevisions: number; upgradeRevisions: number };
+  revisionStateForTesting(): { economyRevisions: number };
 }
 
 /** Why a connection left the hub; the closed counter label uses the same values. */
@@ -382,8 +371,6 @@ interface Member {
   cubeStartedAtMs: number;
   /** Server-authoritative economy totals for this member. */
   economy: EconomyState;
-  /** Server-authoritative upgrade levels for this member. */
-  upgrades: UpgradeState;
   /** Server-authoritative customization state for this member. */
   customization: CustomizationState;
   /**
@@ -460,8 +447,6 @@ export function createGameHub(deps: HubDeps): GameHub {
   let closed = false;
   /** Per-account last applied economy write revision (`applyEconomySnapshot`, AC-29). */
   const economyRevisions = new Map<string, number>();
-  /** Per-account last applied purchase revision (`applyUpgradeSnapshot`, AC-29). */
-  const upgradeRevisions = new Map<string, number>();
 
   /** The `connectionId` log field (production passes `req.id`; direct attaches are `unknown`). */
   function connectionIdOf(connection: Connection): string {
@@ -822,7 +807,7 @@ export function createGameHub(deps: HubDeps): GameHub {
       identity,
       economy: member.economy,
       ...(member.accountId !== null
-        ? { upgrades: member.upgrades, customization: member.customization }
+        ? { customization: member.customization }
         : {}),
     };
   }
@@ -1061,10 +1046,8 @@ export function createGameHub(deps: HubDeps): GameHub {
     // revision guards are seeded from one read each, so an in-flight older result can never
     // beat the persisted baseline (AC-29).
     let loadedEconomy: EconomyState = { coins: 0, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 };
-    let loadedUpgrades: UpgradeState = {};
     let loadedCustomization: CustomizationState = { lootboxes: 0, keys: 0, parts: {}, appearance: {} };
     let loadedEconomyRevision = 0;
-    let loadedUpgradesRevision = 0;
     let idleSnapshot: EconomySnapshot | null = null;
     if (isAccount && accountId !== null && economyRepo !== null) {
       const economySnapshot = await economyRepo.findEconomySnapshot(accountId);
@@ -1083,20 +1066,6 @@ export function createGameHub(deps: HubDeps): GameHub {
         loadedEconomyRevision = knownEconomyRevision;
       }
 
-      const upgradesSnapshot = await economyRepo.findUpgradesSnapshot(accountId);
-      if (closed) {
-        return;
-      }
-      const knownUpgradeRevision = upgradeRevisions.get(accountId) ?? 0;
-      if (upgradesSnapshot.revision >= knownUpgradeRevision) {
-        loadedUpgrades = upgradesSnapshot.upgrades;
-        loadedUpgradesRevision = upgradesSnapshot.revision;
-        upgradeRevisions.set(accountId, upgradesSnapshot.revision);
-      } else {
-        loadedUpgrades = upgradesOfAccountMember(accountId) ?? upgradesSnapshot.upgrades;
-        loadedUpgradesRevision = knownUpgradeRevision;
-      }
-
       loadedCustomization = await economyRepo.findCustomizationByUserId(accountId);
       if (closed) {
         return;
@@ -1112,7 +1081,7 @@ export function createGameHub(deps: HubDeps): GameHub {
       }
       if (touched) {
         const elapsed = lastSeenAt === null ? 0 : now - lastSeenAt;
-        const coins = idleCoins(elapsed, loadedUpgrades);
+        const coins = idleCoins(elapsed);
         if (coins > 0) {
           const snapshot = await economyRepo.creditWithRevision(accountId, { coins });
           if (closed) {
@@ -1138,11 +1107,6 @@ export function createGameHub(deps: HubDeps): GameHub {
         loadedEconomy = economyOfAccountMember(accountId) ?? loadedEconomy;
         loadedEconomyRevision = appliedEconomyRevision;
       }
-      const appliedUpgradeRevision = upgradeRevisions.get(accountId) ?? 0;
-      if (appliedUpgradeRevision > loadedUpgradesRevision) {
-        loadedUpgrades = upgradesOfAccountMember(accountId) ?? loadedUpgrades;
-        loadedUpgradesRevision = appliedUpgradeRevision;
-      }
     }
 
     // Boundary: pending removals for the server reach existing members before this join's
@@ -1163,7 +1127,6 @@ export function createGameHub(deps: HubDeps): GameHub {
       pitchSteps: 0,
       cubeStartedAtMs: deps.now(),
       economy: loadedEconomy,
-      upgrades: loadedUpgrades,
       customization: loadedCustomization,
       appearance: isAccount
         ? normalizeAppearanceV3(loadedCustomization.appearance)
@@ -1309,7 +1272,7 @@ export function createGameHub(deps: HubDeps): GameHub {
     if (member.accountId !== null && economyRepo !== null) {
       const accountId = member.accountId;
       const delta = {
-        coins: roundCoins(COINS_PER_MINI_CUBE * miniCubeMultiplier(member.upgrades)),
+        coins: roundCoins(COINS_PER_MINI_CUBE),
         clicks: 1,
         facesDestroyed: faceCleared ? 1 : 0,
       };
@@ -1329,16 +1292,6 @@ export function createGameHub(deps: HubDeps): GameHub {
     for (const m of members.values()) {
       if (m.accountId === accountId) {
         return m.economy;
-      }
-    }
-    return null;
-  }
-
-  /** One account member's current upgrades (the join fallback when its read is older). */
-  function upgradesOfAccountMember(accountId: string): UpgradeState | null {
-    for (const m of members.values()) {
-      if (m.accountId === accountId) {
-        return m.upgrades;
       }
     }
     return null;
@@ -1369,36 +1322,6 @@ export function createGameHub(deps: HubDeps): GameHub {
     return true;
   }
 
-  /**
-   * Applies an absolute upgrade map only when its purchase revision is newer.
-   *
-   * This guard is separate from the economy revision: a newer credit must not suppress a
-   * newest purchase's upgrades, and a late older purchase must never overwrite the newer
-   * map that later credit multipliers read (AC-29).
-   */
-  function applyUpgradeSnapshot(
-    accountId: string,
-    revision: number,
-    upgrades: UpgradeState,
-  ): boolean {
-    if (closed) {
-      // A result rejected only because the hub is closed is not a stale rejection (AC-15).
-      return false;
-    }
-    const last = upgradeRevisions.get(accountId) ?? 0;
-    if (revision <= last) {
-      metrics?.inc('cubeclicker_upgrade_revision_rejections_total');
-      return false;
-    }
-    upgradeRevisions.set(accountId, revision);
-    for (const m of members.values()) {
-      if (m.accountId === accountId) {
-        m.upgrades = upgrades;
-      }
-    }
-    return true;
-  }
-
   /** Queues an accepted snapshot for the 250 ms cadence (absolute totals, AC-19/AC-20). */
   function queueEconomy(accountId: string, snapshot: EconomySnapshot): void {
     economyCoalescer.queue(accountId, snapshot.revision, snapshot.economy);
@@ -1407,10 +1330,6 @@ export function createGameHub(deps: HubDeps): GameHub {
 
   function broadcastEconomyUpdate(userId: string, economy: EconomyState): void {
     broadcastAccount(userId, economyUpdateMessage(economy));
-  }
-
-  function broadcastUpgradesUpdate(userId: string, upgrades: UpgradeState): void {
-    broadcastAccount(userId, upgradesUpdateMessage(upgrades));
   }
 
   /** Mirrors one account's customization onto every member (tab) of that account. */
@@ -1506,8 +1425,7 @@ export function createGameHub(deps: HubDeps): GameHub {
     // Speed bonus uses the previous cube's gridSize and the server clock, before reset.
     const previousGridSize = member.cube.gridSize;
     const elapsedMs = deps.now() - member.cubeStartedAtMs;
-    const bonus =
-      elapsedMs <= (thresholdSeconds(previousGridSize) + speedWindowSeconds(member.upgrades)) * 1000;
+    const bonus = elapsedMs <= thresholdSeconds(previousGridSize) * 1000;
 
     const previous = locationOf(member.playerId)!;
     // The completed cube's 1-based number, captured before the next cube replaces it.
@@ -1525,7 +1443,7 @@ export function createGameHub(deps: HubDeps): GameHub {
     // Account credit (fire-and-forget): cube coins (with speed bonus) + cubesDestroyed.
     if (member.accountId !== null && economyRepo !== null) {
       const accountId = member.accountId;
-      const coins = roundCoins(COINS_PER_CUBE * cubeMultiplier(member.upgrades) * (bonus ? 2 : 1));
+      const coins = roundCoins(COINS_PER_CUBE * (bonus ? 2 : 1));
       void economyRepo.creditWithRevision(accountId, { coins, cubesDestroyed: 1 }).then((snapshot) => {
         if (closed) {
           return;
@@ -1632,66 +1550,6 @@ export function createGameHub(deps: HubDeps): GameHub {
       name: member.name,
       level: completedLevel,
     });
-  }
-
-  async function handlePurchaseUpgrade(member: Member, connection: Connection, upgradeId: string): Promise<void> {
-    if (closed) {
-      return;
-    }
-    // Guests never trigger a DB write or broadcast (silent no-op).
-    if (member.accountId === null) {
-      return;
-    }
-    const accountId = member.accountId;
-    if (economyRepo === null) {
-      return;
-    }
-    // Reload upgrades from the repository first, then derive cost/currentLevel from DB value.
-    const loaded = await economyRepo.findUpgradesByUserId(accountId);
-    if (closed) {
-      return;
-    }
-
-    // Validate catalog.
-    if (!isValidUpgradeId(upgradeId)) {
-      sendError(connection, 'unknown_upgrade');
-      return;
-    }
-    const currentLevel = upgradeLevel(loaded, upgradeId);
-    const upgradeDef = UPGRADE_CATALOG.find((d) => d.id === upgradeId);
-    if (upgradeDef !== undefined && currentLevel >= upgradeDef.maxLevel) {
-      sendError(connection, 'max_level');
-      return;
-    }
-
-    const cost = upgradeCost(upgradeId, currentLevel);
-    const result = await economyRepo.purchaseUpgrade(accountId, upgradeId, cost, currentLevel);
-    if (closed) {
-      return;
-    }
-    if (result === null) {
-      sendError(connection, 'insufficient_funds');
-      return;
-    }
-    const economySnapshot: EconomySnapshot = {
-      economy: result.economy,
-      revision: result.revision,
-    };
-    // Economy and upgrades are guarded independently. The economy result is applied and
-    // flushed first (the accepted pre-feature frame order); an older result never regresses
-    // the totals, and does not suppress the newest purchase's upgrades below.
-    if (applyEconomySnapshot(accountId, economySnapshot)) {
-      // Explicit action: queue and flush now (the forced flush cancels the automatic window
-      // and sends the post-purchase absolute totals exactly once).
-      queueEconomy(accountId, economySnapshot);
-      economyCoalescer.flush(accountId);
-    }
-    // Upgrades apply and broadcast only when this purchase is newer than the last applied
-    // purchase; an older purchase resolving late is dropped before it can overwrite the
-    // newer map or reach the wire.
-    if (applyUpgradeSnapshot(accountId, result.revision, result.upgrades)) {
-      broadcastUpgradesUpdate(accountId, result.upgrades);
-    }
   }
 
   async function handleOpenLootbox(member: Member, connection: Connection): Promise<void> {
@@ -1968,10 +1826,6 @@ export function createGameHub(deps: HubDeps): GameHub {
       handleRotate(member, connection, message.yawSteps, message.pitchSteps);
       return;
     }
-    if (message.type === 'purchaseUpgrade') {
-      void handlePurchaseUpgrade(member, connection, message.upgradeId);
-      return;
-    }
     if (message.type === 'openLootbox') {
       void handleOpenLootbox(member, connection);
       return;
@@ -2049,10 +1903,9 @@ export function createGameHub(deps: HubDeps): GameHub {
       return connections.size;
     },
 
-    revisionStateForTesting(): { economyRevisions: number; upgradeRevisions: number } {
+    revisionStateForTesting(): { economyRevisions: number } {
       return {
         economyRevisions: economyRevisions.size,
-        upgradeRevisions: upgradeRevisions.size,
       };
     },
 
@@ -2099,7 +1952,6 @@ export function createGameHub(deps: HubDeps): GameHub {
       tokens.clear();
       openingMembers.clear();
       economyRevisions.clear();
-      upgradeRevisions.clear();
       // Terminal feed teardown: after this no record/snapshot/drop can produce state or a frame
       // (AC-11/AC-25).
       activity.clear();
