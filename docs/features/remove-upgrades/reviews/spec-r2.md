@@ -1,0 +1,61 @@
+---
+feature: remove-upgrades
+phase: spec
+iteration: 2
+verdict: changes_requested
+blocking: 2
+nonblocking: 6
+---
+# Spec Review — r2
+
+## Summary
+❌ changes requested — r2 genuinely resolves S1 and S3–S7 and adds the deployment docs, the Q-5 cutover, and the per-document audits. However, S2's content proof is still not binary: the `add-only except|owner-approved destructive|PITR|maintenance` check already matches the unchanged docs (both contain `PITR`), and the eight-migration check only requires the presence of an "eight" phrase, so stale "seven numbered migrations" counts can survive (or the historical provisioning sentences can be falsified). Two MAJOR findings remain; the spec-review budget is exhausted.
+
+## Findings
+| # | Severity | Location | Finding (what / why) | Required action | Status |
+| --- | --- | --- | --- | --- | --- |
+| S8 | MAJOR | `tasks.md:141` (T7 verify), `tasks.md:167` (T8 verify); `spec.md:165-170` (AC-16); `spec.md:439-440` (Documentation impact); `docs/architecture/deployment.md:88,107`; `docs/architecture/vercel-render-neon.md:36,299,377,427` | The destructive-drop/policy check `rg -n "add-only except\|owner-approved destructive\|PITR\|maintenance"` already matches the unchanged docs through the pre-existing `PITR` text in both (`deployment.md:107`, `vercel-render-neon.md:299,427`). It therefore passes without recording the owner-approved destructive-drop exception, without amending both `forward-only and add-only` occurrences in `vercel-render-neon.md` (`:36` and `:377`), and without documenting the Q-5 stop/maintenance sequence. AC-16's required content is not proven, and T8's final gate repeats the same tautology. | Pin `add-only except`/`owner-approved destructive` specifically (with both `vercel-render-neon.md` occurrences amended), require zero `forward-only and add-only` residuals or a per-occurrence diff, and assert the Q-5 wording: pre-migration PITR/branch checkpoint, stop/suspend Render before the CI migration, no old backend against the dropped column, then resume and smoke. | open |
+| S9 | MAJOR | `tasks.md:141` (T7 verify), `tasks.md:167` (T8 verify); `tasks.md:151-155` (T7 notes); `spec.md:159-170` (AC-16); `spec.md:439-440`; `docs/architecture/deployment.md:84`; `docs/architecture/vercel-render-neon.md:164,211` | The eight-migration check only requires one `eight numbered migrations\|eight names` match per doc. Baseline has three `seven numbered migrations`/`seven names` occurrences (`deployment.md:84`; `vercel-render-neon.md:164,211`): editing only the future re-provisioning step at `vercel-render-neon.md:211` passes while the other two stay stale. Conversely, T7's instruction to change all seven-migration counts/names to eight would falsify the historical "at provisioning" record, since the branch was provisioned with seven. | Specify the wording per occurrence: keep the historical provisioning statements accurate (seven at provisioning / eight current) or rewrite them as current-state, update the future re-provisioning step at `vercel-render-neon.md:211` to eight, and pin per-occurrence assertions or a diff review instead of a presence-only grep. | open |
+| S10 | MINOR | `tasks.md:57` (T3 acceptance); `spec.md:122-126` (AC-10) | T3 claims AC-10 "(schema half)", but AC-10's evidence is `economy-repository.test.ts` plus the adjusted `migration-007.test.ts`, both T2-owned; T3's schema-contract/`008` work does not verify the revision semantics. This is an S7-style overclaim that could let a builder report AC-10 from a task that cannot verify it. | Move AC-10 wholly to T2 or annotate a real T3 contribution. | open |
+| S11 | MINOR | `tasks.md:60-63` (T3 notes); `spec.md:462-466` (Q-5), `spec.md:481-483` (assumptions); `tasks.md:151-155` (T7 notes) | T3 requires Q-5 confirmation before writing the migration and says to stop/request a spec revision if the owner chooses the brief-error window, while the spec places Q-5 before the deployed cutover and says the alternative changes only T7/AC-17 evidence, not code or migration. T3 also says to record the wording "in the T7 runbook wording" although T3 owns no T7 file. The over-gate can stall a non-code task or blur file ownership. | Align the checkpoint timing, state that the alternative needs only T7/AC-17 wording (with a spec revision if AC-17's maintenance wording changes), and have T3 record the requirement for T7 in its build log rather than edit T7-owned docs. | open |
+| S12 | MINOR | `spec.md:77` (AC-2 grep), `spec.md:171-174` (AC-17 diff), `spec.md:187-190` (AC-19); `tasks.md:167` (T8 diff) | The final proofs are not exhaustive: AC-2 omits upgrade-only CSS attributes `data-affordable`, `data-purchased`, and `data-filled` (and relies on the `upgrade-pip` substring for `upgrade-pips`); AC-17 omits `src/frontend/vercel.json` and `.github/workflows/deploy.yml`; T8's empty-diff list omits `docs/features/project-glossary/plan.md`, `.opencode/**`, and root `README.md`. | Add the missing tokens/paths or use a broad production `upgrad` audit with an allow-list and a full-diff scope check. | open |
+| S13 | INFO | `spec.md:192-195` (inventory baseline); `src/backend/src/db/migrations/005_spaceship_customization.sql:3`; `src/backend/src/db/migration-006.test.ts:27` | The inventory/assumption that the list is "complete" omits the historical comment "mirrors the upgrades pattern" in migration `005` and the `003_upgrades.sql` name in `migration-006.test.ts`. These are immutable-history references, not behavior, but the completeness claim is overstated. | Add them to the Keep rows/assumption as retained historical references. | open |
+| S14 | INFO | `tasks.md:91` (T4 notes), `src/frontend/src/game/motion.test.ts:15,75,149`; `tasks.md:110-112` (T5 notes), `src/frontend/src/ui/game-view.css.test.ts:2571` | T4/T5 notes do not name the exact test guards that change: `motion.test.ts`'s exact `toEqual` object and `Object.keys(MOTION)).toHaveLength(98)` (should become 97), and `game-view.css.test.ts`'s "twenty-one CSS-mapped tokens on main" (should become twenty) when `--motion-upgrade-pulse-ms` is removed. The tests will fail, but the notes should pin the new counts so the builder does not weaken the guards. | Name the exact assertions/counts. | open |
+| S15 | INFO | `docs/features/README.md:34,44,45`; `spec.md:278-279,441,485`; `tasks.md:160-162,167` | The feature index still lists the accepted upgrade features with "spend coins on upgrades" copy; the spec marks it orchestrator-owned and T8 requires the file unchanged, while AC-16's "no live doc describes an upgrade shop" does not explicitly exclude the index. The docs audit and the index state can diverge. | Classify the feature index as a historical ledger/exempt from AC-16, or propose an orchestrator update that marks the three rows superseded/removed. | open |
+
+## Checklist results
+| Area | Result | Notes |
+| --- | --- | --- |
+| Completeness | ✅ | S1 and S6 files are in the inventory and owned by T5/T4; the remaining gaps are proof/annotation issues (S12–S15), not missing behavior files. |
+| Testability | ❌ | S8 (policy/cutover check passes on the unchanged docs) and S9 (eight-migration check cannot prove all stale counts are gone and conflicts with the historical provisioning record). |
+| Boundaries | ✅ | Three tiers present; explicit non-goals include no refund, no replacement mechanic, no protocol version bump, no dependency/container/deploy-target change. |
+| Dependency graph | ✅ | Acyclic: T1→T2→T3; T4→T5; T6 after T1/T3/T4/T5; T7 after T1–T6; T8 after all. Every AC maps to at least one task. |
+| Parallel safety | ✅ | `files_owned` are pairwise disjoint; T1/T4 and T2/T5 are the only parallel pairs and touch separate workspaces. |
+| Security | ✅ | Unknown `purchaseUpgrade` is rejected at the codec; SQL is parameterized; the destructive drop is owner-gated with a PITR/maintenance cutover; no secrets or dependencies. |
+| Testing | ❌ | Unit, integration, migration, containerized smoke, and coverage gates are present, but S8/S9/S12 leave AC-16 and the final scope proof incomplete. |
+| Consistency | ❌ | S9's historical/current migration-count wording and S15's feature-index rows can keep docs inconsistent with the post-removal state. |
+| Real-time | ✅ | Server authority, connection lifecycle, reconnect/resync, stale clients, multi-tab economy sync, ordering, and guest/account identity are explicit. |
+| Containers | ✅ | No service/image/port/env change; migration rides the existing startup path; `GET /healthz`/`GET /ws` unchanged; Q-5 cutover documented. |
+| Documentation | ❌ | S8/S9/S15: the live-doc proof is not binary and the feature index is not reconciled. |
+| Feature-index ownership | ✅ | `docs/features/README.md` is orchestrator-owned; T7 proposes the row; T8 checks the path is unchanged (S15 is a reconciliation note, not an ownership violation). |
+| Scope | ✅ | Removal-only; no replacement progression, refund, dependency, container, or deploy-target change. |
+| Q-1 owner gate | ✅ | T3 stops before `008` if the owner chooses retention/refund; status records the checkpoint. Approval remains subject to the owner's Q-1 confirmation. |
+| Q-5 owner gate | ✅ | The maintenance/stop + PITR cutover is an explicit owner checkpoint in the spec; S11 is a task-timing/ownership note, not a missing gate. |
+
+## Previous round verification (r1 → r2)
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| S1 (theme `UPGRADE_GREEN` + motion token) | fixed | `theme.ts`/`theme.test.ts` are in the inventory and T5's `files_owned`; AC-1/AC-2 and T8 greps include `UPGRADE_GREEN`, `--upgrade-green`, and `--motion-upgrade-pulse-ms`; T5 notes the nine→eight mirror. |
+| S2 (deployment docs/migration policy) | partially fixed | `deployment.md`/`vercel-render-neon.md` are in the inventory, Documentation impact, T7 `files_owned`, AC-16, and T8's diff. The content proof remains tautological/incomplete: S8 and S9. |
+| S3 (CI-before-Render window) | fixed | `spec.md` § Containerization impact "Deployed cutover (owner checkpoint Q-5)", AC-17, plan § Deployed cutover, and T3/T7 cover the maintenance/PITR order and rollback consequence; S11 is a task-timing note. |
+| S4 (documentation grep) | fixed | T7 replaces the one-liner with per-document `upgrad` audits plus the broad feature-term negative; T8 repeats it and now checks `docs/features/README.md` in the empty-diff list. |
+| S5 (AC-4 idle baseline) | fixed | AC-4 pins `last_seen_at` to the hub clock (0 elapsed, no idle credit); T1 notes the test clock. |
+| S6 (`scene.ts` comment) | fixed | `src/frontend/src/render/scene.ts` is in the inventory and T4 `files_owned`; T4 notes update `COSMIC_ANCHOR_OFFSET_Y`. |
+| S7 (per-task acceptance overclaims) | fixed | T1/T4 split AC-12, T3/T6/T8 split AC-17, T8 owns the full suite, and T2 no longer claims AC-9. T3's AC-10 "(schema half)" remains an annotation error (S10). |
+
+## Notes / backlog (non-blocking)
+- **Q-1/Q-5.** Both owner checkpoints are explicit and correctly placed in the spec; approval remains subject to the owner choosing Q-1 drop/no-refund and Q-5 maintenance/stop + PITR. If Q-1 chooses retention/refund, AC-9, T3, `schema.sql`, the schema contract, and the migration-007 isolation expectations change. If Q-5 chooses the brief-error window, AC-17/T7 wording changes (S11).
+- **Spec-review budget exhausted.** The two MAJOR findings (S8/S9) are documentation-proof gaps; no code, migration, protocol, or container redesign is required. A further revision needs the orchestrator/user to authorize another review round or accept the remaining proof gaps.
+- **Branch.** `feat/remove-upgrades` exists at `main@5385620`; the raw request's branch-creation ask is satisfied and the spec creates no new branch.
+- **Not findings.** `QUALITY_UPGRADE_*`/`upgradeStreak` in `src/frontend/src/render/quality.ts` are adaptive render-tier names; `leaderboard.ts` correctly states it has no upgrade field; the `deployed-smoke.mjs`/auth/CORS/App "upgrade" uses are WebSocket-handshake wording. `docs/architecture/vercel-fly-neon.md` is explicitly superseded and has no upgrade-feature claims.
+- **Backlog:** S10 (T3 AC-10 annotation), S11 (Q-5 timing/ownership), S12 (final-proof completeness), S13 (historical references in `005`/`006`), S14 (exact motion/CSS test counts), S15 (feature-index reconciliation).

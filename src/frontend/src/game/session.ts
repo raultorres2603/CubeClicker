@@ -133,7 +133,6 @@ import type { SceneView, SceneViewOptions } from '../render/scene';
 import type { PerfStats } from '../perf/overlay';
 import { createEngine, type EngineSnapshot, type GameEngine, type GameEvent } from './engine';
 import { normalizeAppearanceV3 } from './parts-v3';
-import { isValidUpgradeId, upgradeCost, upgradeLevel } from './upgrades';
 import { CUBE_STYLES } from './progression';
 import { frontFace } from './rotation';
 import type { Board, CubeStyle, FaceId, LootboxGrant, MiniCubeId } from './types';
@@ -359,8 +358,6 @@ export interface OnlineGameSession extends GameSession {
   retryConnection(): void;
   /** Deferred join entry point: chooses guest/account mode (no-op offline). */
   join(mode: 'guest' | 'account'): void;
-  /** Spends coins on an upgrade (account: sends a message; guest: local debit). */
-  purchaseUpgrade(upgradeId: string): void;
   /** Opens a lootbox (account: sends a message; guest: local open). */
   openLootbox(): void;
   /** Equips an owned part (account: sends a message; guest: local equip). */
@@ -993,9 +990,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     if (message.economy !== undefined && engine.adoptEconomy !== undefined) {
       engine.adoptEconomy(message.economy);
     }
-    if (message.upgrades !== undefined && engine.adoptUpgrades !== undefined) {
-      engine.adoptUpgrades(message.upgrades);
-    }
     const welcomeCustomization = message.customization;
     if (welcomeCustomization !== undefined && engine.adoptCustomization !== undefined) {
       engine.adoptCustomization(welcomeCustomization);
@@ -1065,9 +1059,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     });
     if (message.economy !== undefined && engine.adoptEconomy !== undefined) {
       engine.adoptEconomy(message.economy);
-    }
-    if (message.upgrades !== undefined && engine.adoptUpgrades !== undefined) {
-      engine.adoptUpgrades(message.upgrades);
     }
     const worldEnteredCustomization = message.customization;
     if (worldEnteredCustomization !== undefined && engine.adoptCustomization !== undefined) {
@@ -1139,14 +1130,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
         facesDestroyed: message.facesDestroyed,
         cubesDestroyed: message.cubesDestroyed,
       });
-    }
-    publish(engine.getSnapshot());
-  }
-
-  /** `upgradesUpdate`: replace the engine's upgrade levels with the carried absolute map. */
-  function handleUpgradesUpdate(message: Extract<ServerMessage, { type: 'upgradesUpdate' }>): void {
-    if (engine.adoptUpgrades !== undefined) {
-      engine.adoptUpgrades(message.upgrades);
     }
     publish(engine.getSnapshot());
   }
@@ -1258,9 +1241,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
         break;
       case 'economyUpdate':
         handleEconomyUpdate(message);
-        break;
-      case 'upgradesUpdate':
-        handleUpgradesUpdate(message);
         break;
       case 'customizationUpdate':
         handleCustomizationUpdate(message);
@@ -1451,43 +1431,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
     joinedMode = mode;
     transport?.join(mode);
     publishMultiplayer();
-  }
-
-  function purchaseUpgrade(upgradeId: string): void {
-    if (!online || transport === undefined) {
-      return;
-    }
-    if (joinedMode === 'account') {
-      transport.send({ type: 'purchaseUpgrade', upgradeId });
-      return;
-    }
-    // Guest path (Q-5 default): validate against the mirrored catalog/cost using the
-    // engine snapshot, then adopt the debited coins + incremented level locally.
-    if (!isValidUpgradeId(upgradeId)) {
-      return;
-    }
-    const snapshotBefore = engine.getSnapshot();
-    const upgrades = snapshotBefore.upgrades ?? {};
-    const currentLevel = upgradeLevel(upgrades, upgradeId);
-    const cost = upgradeCost(upgradeId, currentLevel);
-    if (!Number.isFinite(cost)) {
-      return;
-    }
-    const coins = snapshotBefore.stats.coins ?? 0;
-    if (coins < cost) {
-      return;
-    }
-    const stats = snapshotBefore.stats;
-    engine.adoptEconomy?.({
-      coins: coins - cost,
-      clicks: stats.clicks,
-      facesDestroyed: stats.facesDestroyed,
-      cubesDestroyed: stats.cubesDestroyed ?? 0,
-    });
-    const nextUpgrades: Record<string, number> = { ...upgrades };
-    nextUpgrades[upgradeId] = currentLevel + 1;
-    engine.adoptUpgrades?.(nextUpgrades);
-    publish(engine.getSnapshot());
   }
 
   function openLootbox(): void {
@@ -2047,7 +1990,6 @@ export function createGameSession(options: GameSessionOptions = {}): OnlineGameS
 
     retryConnection,
     join,
-    purchaseUpgrade,
     openLootbox,
     equipPart,
     unequipPart,

@@ -7,7 +7,7 @@
  * normative block in
  * `docs/features/db-schema-bootstrap-and-expiry-cleanup/spec.md` § Required
  * schema contract, which mirrors the consolidated `src/backend/src/db/schema.sql`
- * after migration 007.
+ * after migration 008.
  *
  * It is compile-time TypeScript on purpose: no runtime `.sql` file is loaded, so
  * the runtime image needs no extra copy and a table created by the bootstrap is
@@ -108,7 +108,6 @@ export const REQUIRED_TABLES: readonly RequiredTable[] = [
       'faces_destroyed',
       'cubes_destroyed',
       'economy_revision',
-      'upgrades',
       'lootboxes',
       'keys',
       'parts',
@@ -125,7 +124,6 @@ export const REQUIRED_TABLES: readonly RequiredTable[] = [
   faces_destroyed BIGINT NOT NULL DEFAULT 0,
   cubes_destroyed BIGINT NOT NULL DEFAULT 0,
   economy_revision BIGINT NOT NULL DEFAULT 0,
-  upgrades JSONB NOT NULL DEFAULT '{}'::jsonb,
   lootboxes INT NOT NULL DEFAULT 0,
   keys INT NOT NULL DEFAULT 0,
   parts JSONB NOT NULL DEFAULT '{}'::jsonb,

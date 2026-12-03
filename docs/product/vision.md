@@ -10,7 +10,7 @@ A web-based, online, real-time clicker game built and maintained by an AI-native
 
 ## Core loop
 
-Click a cube → earn points → spend points on upgrades → earn faster → repeat. (Details will be refined by the first product-spec feature.)
+Click a cube → earn points and coins → complete cubes to earn lootboxes → open lootboxes and customize your ship → repeat. (Details will be refined by the first product-spec feature.)
 
 ## Principles
 

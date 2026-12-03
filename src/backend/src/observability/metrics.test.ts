@@ -31,7 +31,6 @@ const EXPECTED_METRICS = [
   'cubeclicker_server_capacity',
   'cubeclicker_servers_active',
   'cubeclicker_shutdown_total',
-  'cubeclicker_upgrade_revision_rejections_total',
   'cubeclicker_ws_broadcast_fanout',
   'cubeclicker_ws_broadcasts_total',
   'cubeclicker_ws_connection_duration_seconds',
@@ -57,10 +56,10 @@ function metricBlock(rendered: string, name: string): string {
 }
 
 describe('metrics catalog', () => {
-  it('pins exactly the 30 catalog metric names', () => {
+  it('pins exactly the 29 catalog metric names', () => {
     const names = Object.keys(METRIC_DEFINITIONS).sort();
     expect(names).toEqual(EXPECTED_METRICS);
-    expect(names).toHaveLength(30);
+    expect(names).toHaveLength(29);
   });
 
   it('only declares the bounded catalog label names', () => {
@@ -94,7 +93,6 @@ describe('metrics catalog', () => {
         'explode',
         'cubeCompleted',
         'rotate',
-        'purchaseUpgrade',
         'openLootbox',
         'equipPart',
         'unequipPart',
@@ -119,7 +117,6 @@ describe('metrics catalog', () => {
         'levelAdvanced',
         'stateSync',
         'economyUpdate',
-        'upgradesUpdate',
         'customizationUpdate',
         'lootboxOpened',
         'activityEvent',
@@ -142,7 +139,6 @@ describe('metrics catalog', () => {
         'levelAdvanced',
         'stateSync',
         'economyUpdate',
-        'upgradesUpdate',
         'customizationUpdate',
         'lootboxOpened',
         'activityEvent',
@@ -268,9 +264,6 @@ cubeclicker_server_capacity 0
 cubeclicker_servers_active 0
 # HELP cubeclicker_shutdown_total Graceful shutdowns initiated, by signal.
 # TYPE cubeclicker_shutdown_total counter
-# HELP cubeclicker_upgrade_revision_rejections_total Purchase/upgrade snapshots rejected as stale.
-# TYPE cubeclicker_upgrade_revision_rejections_total counter
-cubeclicker_upgrade_revision_rejections_total 0
 # HELP cubeclicker_ws_broadcast_fanout Recipients per server broadcast.
 # TYPE cubeclicker_ws_broadcast_fanout histogram
 cubeclicker_ws_broadcast_fanout_bucket{le="1"} 0
@@ -552,7 +545,7 @@ describe('metrics validation', () => {
     expect(metricBlock(rendered, 'cubeclicker_ws_frames_sent_total')).toContain(
       'cubeclicker_ws_frames_sent_total{type="activityEvent"} 3',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(29);
   });
 
   it('accepts the leaderboardUpdate type on both outbound counters and creates their series', () => {
@@ -567,7 +560,7 @@ describe('metrics validation', () => {
     expect(metricBlock(rendered, 'cubeclicker_ws_frames_sent_total')).toContain(
       'cubeclicker_ws_frames_sent_total{type="leaderboardUpdate"} 3',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(29);
   });
 
   it('accepts the leave type on the received counter and creates its series', () => {
@@ -580,14 +573,14 @@ describe('metrics validation', () => {
         'cubeclicker_ws_messages_received_total{type="leave"} 1\n',
     );
     // The additive client frame adds no server message, so the outbound allow-lists are
-    // untouched and the catalog stays at exactly 30 metrics (AC-9).
+    // untouched and the catalog stays at exactly 29 metrics (AC-9).
     expect(METRIC_DEFINITIONS.cubeclicker_ws_messages_encoded_total.labels?.type).not.toContain(
       'leave',
     );
     expect(METRIC_DEFINITIONS.cubeclicker_ws_frames_sent_total.labels?.type).not.toContain(
       'leave',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(29);
   });
 
   it('accepts memberAppearance on both outbound counters and creates their series', () => {
@@ -607,11 +600,11 @@ describe('metrics validation', () => {
         'cubeclicker_ws_frames_sent_total{type="memberAppearance"} 3\n',
     );
     // The additive server frame adds no accepted client frame, so the received
-    // allow-list is untouched and the catalog stays at exactly 30 metrics (AC-14c).
+    // allow-list is untouched and the catalog stays at exactly 29 metrics (AC-14c).
     expect(METRIC_DEFINITIONS.cubeclicker_ws_messages_received_total.labels?.type).not.toContain(
       'memberAppearance',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(29);
   });
 
   it('accepts setAppearance on the received counter and creates its series', () => {
@@ -624,14 +617,14 @@ describe('metrics validation', () => {
         'cubeclicker_ws_messages_received_total{type="setAppearance"} 1\n',
     );
     // The additive client frame adds no server message, so both outbound allow-lists
-    // are untouched and the catalog stays at exactly 30 metrics (AC-14c).
+    // are untouched and the catalog stays at exactly 29 metrics (AC-14c).
     expect(METRIC_DEFINITIONS.cubeclicker_ws_messages_encoded_total.labels?.type).not.toContain(
       'setAppearance',
     );
     expect(METRIC_DEFINITIONS.cubeclicker_ws_frames_sent_total.labels?.type).not.toContain(
       'setAppearance',
     );
-    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(30);
+    expect(Object.keys(METRIC_DEFINITIONS)).toHaveLength(29);
   });
 
   it('rejects each new frame type on the opposite direction and creates no series', () => {

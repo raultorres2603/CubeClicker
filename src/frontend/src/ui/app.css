@@ -600,7 +600,6 @@ main > section[data-blinking="true"] {
  * below survive) and no `filter`/outer `box-shadow` (a `clip-path` would clip them).
  */
 .hud-panel,
-.upgrades-panel,
 .customization-panel,
 .activity-feed,
 .leaderboard,
@@ -634,7 +633,6 @@ main > section {
 
 /* Top light edge: a cyan scan along the top of every framed surface. */
 .hud-panel::before,
-.upgrades-panel::before,
 .customization-panel::before,
 .activity-feed::before,
 .leaderboard::before,
@@ -656,7 +654,6 @@ main > section::before {
 
 /* Left status rail: a short cyan energy strip under the chamfer. */
 .hud-panel::after,
-.upgrades-panel::after,
 .customization-panel::after,
 .activity-feed::after,
 .leaderboard::after,
@@ -810,11 +807,10 @@ main > section::after {
 
 /*
  * AC-29 typography. The whole block lives here, including the gameplay titles, so
- * `game-view.css` never duplicates it. Net-new markup (HUD title/level/resources,
- * upgrades/users titles) lands in T8/T9; the declarations are pinned now.
+ * `game-view.css` never duplicates it. Net-new markup (HUD title/level/resources and
+ * users titles) lands in T8/T9; the declarations are pinned now.
  */
 .hud-title,
-.upgrades-title,
 .activity-feed-title,
 .leaderboard-title,
 .customization-title,
@@ -842,7 +838,6 @@ main > section::after {
 }
 
 .gf-cta,
-.upgrade-buy,
 .customization-equip,
 .customization-unequip,
 .users-badge,
@@ -958,20 +953,6 @@ main > section::after {
   position: absolute;
   bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   left: calc(1rem + env(safe-area-inset-left, 0px));
-}
-
-/* Upgrades panel placement (bottom-right). */
-.upgrades-panel {
-  position: absolute;
-  top: auto;
-  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
-  left: auto;
-  right: calc(1rem + env(safe-area-inset-right, 0px));
-}
-
-/* Upgrades panel buy glyph (the HUD '▾' glyph is scoped to `.hud-panel > button`). */
-.upgrades-panel button::before {
-  content: '+';
 }
 
 /* Reduced motion: every new press transition and the accepted HUD motion is off. */

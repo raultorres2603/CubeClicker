@@ -176,6 +176,15 @@ function applyStatement(shape: SchemaShape, statement: string): void {
     return;
   }
 
+  const dropColumn = statement.match(
+    /^ALTER TABLE\s+([a-z_]+)\s+DROP COLUMN IF EXISTS\s+([a-z_]+)$/i,
+  );
+  if (dropColumn !== null) {
+    // `IF EXISTS` makes the drop idempotent, so a missing column is not an error.
+    requireTable(shape, dropColumn[1]).columns.delete(dropColumn[2]);
+    return;
+  }
+
   const setNotNull = statement.match(
     /^ALTER TABLE\s+([a-z_]+)\s+ALTER COLUMN\s+([a-z_]+)\s+SET NOT NULL$/i,
   );
@@ -341,7 +350,6 @@ describe('schema contract tables', () => {
           'faces_destroyed',
           'cubes_destroyed',
           'economy_revision',
-          'upgrades',
           'lootboxes',
           'keys',
           'parts',
@@ -442,7 +450,7 @@ describe('schema contract versus schema.sql', () => {
   });
 });
 
-describe('schema contract versus migrations 001-007', () => {
+describe('schema contract versus migrations 001-008', () => {
   it('covers every migration table and column in both directions', () => {
     expect([...MIGRATION_SHAPE.tables.keys()].sort()).toEqual(
       [...CONTRACT_SHAPE.tables.keys()].sort(),
@@ -456,6 +464,12 @@ describe('schema contract versus migrations 001-007', () => {
         expect(contractColumn).toEqual(migratedColumn);
       }
     }
+  });
+
+  it('drops the upgrades column from every shape (migrations 003 then 008)', () => {
+    expect(requireTable(MIGRATION_SHAPE, 'user_economy').columns.has('upgrades')).toBe(false);
+    expect(requireTable(SCHEMA_FILE_SHAPE, 'user_economy').columns.has('upgrades')).toBe(false);
+    expect(requireTable(CONTRACT_SHAPE, 'user_economy').columns.has('upgrades')).toBe(false);
   });
 
   it('covers every migration index in both directions', () => {
@@ -484,7 +498,6 @@ describe('schema contract pinned attributes', () => {
           'faces_destroyed',
           'cubes_destroyed',
           'economy_revision',
-          'upgrades',
           'lootboxes',
           'keys',
           'parts',
@@ -619,14 +632,6 @@ describe('schema contract pinned attributes', () => {
           type: 'bigint',
           nullable: false,
           defaultValue: '0',
-          primaryKey: false,
-          unique: false,
-          references: null,
-        },
-        upgrades: {
-          type: 'jsonb',
-          nullable: false,
-          defaultValue: "'{}'::jsonb",
           primaryKey: false,
           unique: false,
           references: null,

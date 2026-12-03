@@ -79,7 +79,6 @@ export const MOTION = {
   equipPulseMs: 260,
   equipPulseScale: 0.04,
   equipRowFlashMs: 260,
-  upgradePulseMs: 260,
   trailLifetimeMs: 220,
   trailCount: 8,
   shipBankMaxRad: 0.28,

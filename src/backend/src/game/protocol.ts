@@ -212,7 +212,7 @@ export type ActivityEvent =
 
 /**
  * One ranked leaderboard row (`server-live-leaderboard`): server-issued identity plus the
- * member's session counters. Coins, upgrades and account totals are never part of it.
+ * member's session counters. Coins and account totals are never part of it.
  */
 export interface LeaderboardEntry {
   playerId: string;
@@ -250,9 +250,6 @@ export type ErrorCode =
   | 'resume_failed'
   | 'account_unverified'
   | 'not_authenticated'
-  | 'insufficient_funds'
-  | 'unknown_upgrade'
-  | 'max_level'
   | 'no_lootbox'
   | 'no_key'
   | 'unknown_part'
@@ -266,7 +263,6 @@ export type ClientMessage =
   | { type: 'explode'; id: MiniCubeId; level: number }
   | { type: 'cubeCompleted'; level: number }
   | { type: 'rotate'; yawSteps: number; pitchSteps: number }
-  | { type: 'purchaseUpgrade'; upgradeId: string }
   | { type: 'openLootbox' }
   | { type: 'equipPart'; partId: string }
   | { type: 'unequipPart'; slotId: string }
@@ -291,7 +287,6 @@ export type ServerMessage =
       leaderboard?: LeaderboardSnapshot;
       identity: Identity;
       economy?: EconomyState;
-      upgrades?: UpgradeState;
       customization?: CustomizationState;
     }
   | {
@@ -308,7 +303,6 @@ export type ServerMessage =
       leaderboard?: LeaderboardSnapshot;
       identity: Identity;
       economy?: EconomyState;
-      upgrades?: UpgradeState;
       customization?: CustomizationState;
     }
   | { type: 'memberJoined'; member: MemberState }
@@ -339,7 +333,6 @@ export type ServerMessage =
       pitchSteps: number;
     }
   | { type: 'economyUpdate'; coins: number; clicks: number; facesDestroyed: number; cubesDestroyed: number }
-  | { type: 'upgradesUpdate'; upgrades: UpgradeState }
   | { type: 'customizationUpdate'; lootboxes: number; keys: number; parts: Record<string, number>; appearance: Record<string, string> }
   | ({ type: 'lootboxOpened' } & LootboxOpened)
   | { type: 'error'; code: ErrorCode; detail?: string }
@@ -510,12 +503,6 @@ export function parseClientMessage(text: string): ClientMessageParseResult {
         ok: true,
         message: { type: 'rotate', yawSteps: frame.yawSteps, pitchSteps: frame.pitchSteps },
       };
-
-    case 'purchaseUpgrade':
-      if (!isNonEmptyString(frame.upgradeId)) {
-        return badMessage();
-      }
-      return { ok: true, message: { type: 'purchaseUpgrade', upgradeId: frame.upgradeId } };
 
     case 'openLootbox':
       return { ok: true, message: { type: 'openLootbox' } };
@@ -835,8 +822,6 @@ export type Identity =
   | { kind: 'account'; accountId: string; username: string }
   | { kind: 'guest'; playerId: string };
 
-export type UpgradeState = Record<string, number>;
-
 export interface CustomizationState {
   lootboxes: number;
   keys: number;
@@ -880,7 +865,6 @@ export interface Placement {
   leaderboard?: LeaderboardSnapshot;
   identity: Identity;
   economy?: EconomyState;
-  upgrades?: UpgradeState;
   customization?: CustomizationState;
 }
 
@@ -929,7 +913,6 @@ function placementPayload(placement: Placement): Placement {
       : {}),
     identity,
     ...(placement.economy ? { economy: copyEconomyState(placement.economy) } : {}),
-    ...(placement.upgrades ? { upgrades: copyUpgradeState(placement.upgrades) } : {}),
     ...(placement.customization ? { customization: copyCustomizationState(placement.customization) } : {}),
   };
 }
@@ -970,11 +953,6 @@ export function economyUpdateMessage(
     cb = economyOrCoins.cubesDestroyed;
   }
   return { type: 'economyUpdate', coins, clicks: c, facesDestroyed: f, cubesDestroyed: cb };
-}
-
-/** Builds an `upgradesUpdate` message carrying the server's absolute upgrade levels. */
-export function upgradesUpdateMessage(upgrades: UpgradeState): ServerMessage {
-  return { type: 'upgradesUpdate', upgrades: copyUpgradeState(upgrades) };
 }
 
 /** Builds a `customizationUpdate` message carrying the server's absolute customization state. */
@@ -1081,11 +1059,6 @@ export function lootboxOpenedMessage(payload: LootboxOpened): ServerMessage {
     throw new TypeError('invalid lootboxOpened payload');
   }
   return { type: 'lootboxOpened', ...parsed };
-}
-
-/** Builds a client `purchaseUpgrade` message. */
-export function purchaseUpgradeMessage(upgradeId: string): ClientMessage {
-  return { type: 'purchaseUpgrade', upgradeId };
 }
 
 /** Broadcast to a server's existing members when someone joins (or moves in). */
@@ -1236,15 +1209,6 @@ function copyEconomyState(economy: EconomyState): EconomyState {
     facesDestroyed: economy.facesDestroyed,
     cubesDestroyed: economy.cubesDestroyed,
   };
-}
-
-/** Defensive copy of an upgrade state. */
-function copyUpgradeState(upgrades: UpgradeState): UpgradeState {
-  const copy: UpgradeState = {};
-  for (const key of Object.keys(upgrades)) {
-    copy[key] = upgrades[key];
-  }
-  return copy;
 }
 
 /** Defensive copy of a cube state (the wire `removedIds` is a plain mutable array). */

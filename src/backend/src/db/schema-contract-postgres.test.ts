@@ -271,7 +271,7 @@ dbDescribe('schema contract catalog equivalence on PostgreSQL', () => {
   });
 
   it('produces identical normalized columns', () => {
-    expect(fromSchemaFile.columns).toHaveLength(37);
+    expect(fromSchemaFile.columns).toHaveLength(36);
     expect(fromContractDdl.columns).toEqual(fromSchemaFile.columns);
 
     expect(fromSchemaFile.columns.find((column) => column.column_name === 'id')).toEqual({

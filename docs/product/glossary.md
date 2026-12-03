@@ -17,7 +17,7 @@ Docs and agents should use these terms as defined here rather than informal syno
 
 ### appearance
 
-**Definition:** The equipped look of a player's spaceship, expressed as a map from **part slot** to a part id; a missing slot resolves to that slot's standard part. Slots are equipped and unequipped independently, so a loadout may be asymmetric (for example a silver port wing and a gold starboard wing). It is persisted per **account** in the `user_economy.appearance` column and is also the **public appearance projection**: every **server member**'s equipped map is carried on the wire (`MemberState.appearance` and the `memberAppearance` frame) and rendered as that member's **remote ship** while that member is being **spectated**, so other players see the real loadout. The projection carries only slot→part-id strings — inventory counts, coins, upgrades and account identity are never public. **Guests** keep an ephemeral copy for the session and report it to the server so their ship is visible to others. Changing appearance updates the live 3D preview and the in-game pointer ship.
+**Definition:** The equipped look of a player's spaceship, expressed as a map from **part slot** to a part id; a missing slot resolves to that slot's standard part. Slots are equipped and unequipped independently, so a loadout may be asymmetric (for example a silver port wing and a gold starboard wing). It is persisted per **account** in the `user_economy.appearance` column and is also the **public appearance projection**: every **server member**'s equipped map is carried on the wire (`MemberState.appearance` and the `memberAppearance` frame) and rendered as that member's **remote ship** while that member is being **spectated**, so other players see the real loadout. The projection carries only slot→part-id strings — inventory counts, coins and account identity are never public. **Guests** keep an ephemeral copy for the session and report it to the server so their ship is visible to others. Changing appearance updates the live 3D preview and the in-game pointer ship.
 **Example:** Equipping `wing-left-silver` sets the `wing-left` slot to that part and recolors the port wing, while the starboard wing keeps its previous part.
 
 ### chassis form
@@ -107,7 +107,7 @@ Docs and agents should use these terms as defined here rather than informal syno
 
 ### motion token
 
-**Definition:** A named, pinned presentation constant — a duration, count, distance, scale, speed or angle — in the `MOTION` table (`src/frontend/src/game/motion.ts`) that the 3D renderer, React UI and CSS animations share, so one motion language has a single source of truth. The 21 CSS-mapped durations are declared as `--motion-*` custom properties on `main` in `game-view.css` and asserted equal to their `MOTION` values by tests; all other tokens stay JS-only. Four of them drive the hangar and menu presentation: `menuBootMs` (`320`, `--motion-menu-boot-ms`), `menuFlickerMs` (`120`, `--motion-menu-flicker-ms`), `menuChromaMs` (`90`, `--motion-menu-chroma-ms`) and `tabSwitchMs` (`140`, `--motion-tab-switch-ms`).
+**Definition:** A named, pinned presentation constant — a duration, count, distance, scale, speed or angle — in the `MOTION` table (`src/frontend/src/game/motion.ts`) that the 3D renderer, React UI and CSS animations share, so one motion language has a single source of truth. The 20 CSS-mapped durations are declared as `--motion-*` custom properties on `main` in `game-view.css` and asserted equal to their `MOTION` values by tests; all other tokens stay JS-only. Four of them drive the hangar and menu presentation: `menuBootMs` (`320`, `--motion-menu-boot-ms`), `menuFlickerMs` (`120`, `--motion-menu-flicker-ms`), `menuChromaMs` (`90`, `--motion-menu-chroma-ms`) and `tabSwitchMs` (`140`, `--motion-tab-switch-ms`).
 **Example:** `MOTION.coinPopMs` (1100 ms) drives the coin popup, and its CSS mirror is `--motion-coin-pop-ms: 1100ms`.
 
 ### offline progress
@@ -127,8 +127,8 @@ Docs and agents should use these terms as defined here rather than informal syno
 
 ### points
 
-**Definition:** The core resource of CubeClicker, earned by clicking the cube and spent on upgrades. It is the canonical name for the game's currency.
-**Example:** Each click adds points that you can save for your next upgrade.
+**Definition:** The core clicker score of CubeClicker, earned by clicking the cube and tracked as the player's click total. It is the canonical name for the game's score, and it is distinct from **coins**, the spendable currency earned by destroying mini-cubes and completing cubes.
+**Example:** Each click adds one point to the player's total.
 
 ### prestige
 
@@ -179,16 +179,6 @@ Docs and agents should use these terms as defined here rather than informal syno
 
 **Definition:** The optional, single in-game link at the bottom centre of the game shell that opens the operator-configured external donations page in a new tab. It renders as a professional support-button pill — an amber capsule with a warm rim, a dark circular heart badge and an uppercase `Support CubeClicker` label — centred above the bottom edge with safe-area spacing, and it is a native link that keeps its visible focus ring. It renders only when `VITE_DONATION_URL` is an absolute `https://` URL without embedded credentials; when the variable is unset, empty or invalid the link is hidden entirely. CubeClicker processes no payment and collects no card data: the provider's page owns every donation detail, and the link never gates play, grants no gameplay advantage and introduces no purchase flow. It requires no account and behaves identically for **guests** and accounts, and `target="_blank"` with `rel="noopener noreferrer"` keeps the game tab (and its WebSocket **presence**) alive.
 **Example:** With `VITE_DONATION_URL=https://donate.example.test/give` the shell shows one `Support CubeClicker` link that opens that page in a new tab; with the variable unset, no link renders and the game is unchanged.
-
-### upgrade
-
-**Definition:** A purchasable improvement bought with points that increases the rate at which the player earns. Upgrades are the main way to spend points for faster progress.
-**Example:** Buying an upgrade with points makes every future click more valuable.
-
-### upgrades
-
-**Definition:** Purchasable improvements bought with **coins** that increase the rate at which the player earns; upgrade levels and coin balances are persisted per **account** in the `user_economy` table and reconcile across connected clients. Upgrades are the main way to spend coins for faster progress.
-**Example:** Buying upgrades with coins makes every future mini-cube and cube reward larger.
 
 ### verified account
 

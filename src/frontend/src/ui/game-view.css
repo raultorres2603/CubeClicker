@@ -5,14 +5,14 @@
  * Imported after `app.css`, which owns the additive `--gf-*` palette, the one chamfered
  * graphite-glass frame (inset-only depth/glow), the control states and the whole AC-29
  * typography block. This file owns the gameplay layout only: the HUD header/resource/stat
- * grid, the users/upgrade/customization chrome, the feed/leaderboard glyphs, the connection
+ * grid, the users/customization chrome, the feed/leaderboard glyphs, the connection
  * dot, the procedural ambience layer, the non-modal reveal spotlight, the epic 8-ray
  * flourish, the 720/721 px overrides and the motion custom-property map.
  *
- * The four base corner placements, the safe-area offsets, the 720 px bottom-band stack and
- * the mobile hide-the-upgrades rule stay as accepted; nothing here is importance-flagged.
+ * The base corner placements, the safe-area offsets and the 720 px bottom-band stack
+ * stay as accepted; nothing here is importance-flagged.
  * The left rail keeps its top-left corner but starts at 16rem so it clears the taller
- * Neon Forge HUD (manual-review fix T12). The nine `:root` custom properties mirror the
+ * Neon Forge HUD (manual-review fix T12). The eight `:root` custom properties mirror the
  * exported `ui/theme.ts` tokens 1:1; `game-view.css.test.ts` keeps the pair honest.
  */
 
@@ -25,13 +25,12 @@
   --users-badge-top: #d63a2f;
   --users-badge-bottom: #a51f1f;
   --coin-gold: #ffcc66;
-  --upgrade-green: #16a34a;
 }
 
 /*
- * Motion map (AC-32). The 13 accepted CSS-mapped presentation tokens, the four Neon Forge
+ * Motion map (AC-32). The 12 accepted CSS-mapped presentation tokens, the four Neon Forge
  * UI durations and the four hangar-tab/menu-boot durations live on `main`, never on
- * `:root` (21 mappings); every other motion token is intentionally JS-only.
+ * `:root` (20 mappings); every other motion token is intentionally JS-only.
  * `lootbox-reveal` sums the five loot phases (420 + 250 + 120 + 360 + 140 = 1290 ms).
  */
 main {
@@ -47,7 +46,6 @@ main {
   --motion-banner-halo-ms: 250ms;
   --motion-equip-row-ms: 260ms;
   --motion-equip-pulse-ms: 260ms;
-  --motion-upgrade-pulse-ms: 260ms;
   --motion-ui-panel-enter-ms: 220ms;
   --motion-ui-button-press-ms: 90ms;
   --motion-ui-glow-pulse-ms: 2400ms;
@@ -60,7 +58,6 @@ main {
 
 /* Every non-auth surface sits one layer above the ambience; the reveal and toggle sit above. */
 .hud-panel,
-.upgrades-panel,
 .customization-panel,
 .activity-feed,
 .leaderboard,
@@ -174,7 +171,6 @@ main > section {
 .hud-row svg,
 .hud-resources [data-resource] svg,
 .user-panel > .users-badge svg,
-.upgrade-row svg,
 .customization-toggle svg {
   width: 1.15rem;
   height: 1.15rem;
@@ -414,102 +410,6 @@ main > section {
     opacity: 1;
     transform: scale(1);
   }
-}
-
-/* ---------------------------------------------------------------------------------------
- * Upgrades (AC-20, AC-28): title/balance, affordability, level pips and the circular
- * green buy control with the `--gf-success` rim.
- * ------------------------------------------------------------------------------------- */
-
-.upgrades-panel {
-  pointer-events: auto;
-  max-width: min(22rem, calc(50vw - 1.5rem));
-  max-height: 60vh;
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-
-.upgrades-title {
-  margin-bottom: 0.1rem;
-}
-
-.upgrades-balance {
-  margin: 0 0 0.35rem;
-  color: var(--gf-gold);
-  font-size: 0.9rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.upgrade-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.5rem;
-  padding: 0.5rem 0;
-  border-top: 1px solid rgba(124, 246, 255, 0.18);
-}
-
-.upgrade-row:first-child {
-  border-top: none;
-}
-
-.upgrade-row[data-affordable='true'] [data-cost] {
-  color: var(--gf-success);
-}
-
-.upgrade-pips {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  flex: none;
-}
-
-.upgrade-pip {
-  width: 0.45rem;
-  height: 0.45rem;
-  border: 1px solid var(--gf-rim);
-  border-radius: 999px;
-  background: transparent;
-}
-
-.upgrade-pip[data-filled='true'] {
-  border-color: var(--gf-success);
-  background: var(--gf-success);
-}
-
-/* Circular green buy button (AC-20, AC-28); `app.css` supplies the `+` glyph. */
-.upgrade-buy {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  border: 1px solid var(--gf-success);
-  background: var(--upgrade-green);
-  color: #ffffff;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  font: inherit;
-  font-size: 1.2rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-  transition: transform var(--motion-ui-button-press-ms) ease;
-}
-
-.upgrade-buy:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-
-.upgrade-buy:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.upgrade-buy:disabled {
-  background: rgba(22, 163, 74, 0.35);
-  color: rgba(255, 255, 255, 0.6);
-  cursor: not-allowed;
 }
 
 /* ---------------------------------------------------------------------------------------
@@ -789,8 +689,8 @@ main > section {
 /*
  * Tablet/small-laptop clearance band (Q-4). The link lifts above the 44 px hangar toggle,
  * the announcement stays at its accepted base below the link, and the always-visible
- * bottom-corner panels lift to 8.5rem with top-preserving max-height reductions (their
- * accepted bases are 1rem and 4rem, so the reductions are the lifts: 7.5rem and 4.5rem).
+ * bottom-left hangar panel lifts to 8.5rem with a top-preserving max-height reduction
+ * (its accepted base is 4rem, so the reduction is the lift: 4.5rem).
  * The block has no reveal-state rule, so the 721px centred spotlight stays the accepted
  * overlay. It follows the 721px block so its announcement reset wins on source order.
  */
@@ -801,11 +701,6 @@ main > section {
 
   main[data-support-link='true'] .phase-announcement {
     bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  main[data-support-link='true'] .upgrades-panel {
-    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
-    max-height: calc(60vh - 7.5rem);
   }
 
   main[data-support-link='true'] .customization-panel:not([data-reveal-active='true']) {
@@ -1012,8 +907,7 @@ main > section {
 /* New controls keep the shared gf-focus ring, inset so the clipped panel cannot cut it. */
 .customization-reveal-equip:focus-visible,
 .customization-reveal-dismiss:focus-visible,
-.customization-toggle:focus-visible,
-.upgrade-buy:focus-visible {
+.customization-toggle:focus-visible {
   outline: 2px solid var(--gf-focus);
   outline-offset: 2px;
   box-shadow: inset 0 0 0 2px var(--gf-focus);
@@ -1770,49 +1664,43 @@ main > canvas {
 
 /* ---------------------------------------------------------------------------------------
  * Themed scrollbars (AC-19). A separate additive rule set: the accepted
- * `.customization-panel`/`.upgrades-panel`/`.user-panel .users-list` bodies are untouched,
+ * `.customization-panel`/`.user-panel .users-list` bodies are untouched,
  * so `app.css` keeps owning the one scroll container per surface.
  * ------------------------------------------------------------------------------------- */
 
 .customization-panel,
-.upgrades-panel,
 .user-panel .users-list {
   scrollbar-width: thin;
   scrollbar-color: var(--gf-rim) transparent;
 }
 
 .customization-panel::-webkit-scrollbar,
-.upgrades-panel::-webkit-scrollbar,
 .user-panel .users-list::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 .customization-panel::-webkit-scrollbar-track,
-.upgrades-panel::-webkit-scrollbar-track,
 .user-panel .users-list::-webkit-scrollbar-track {
   background: transparent;
 }
 
 .customization-panel::-webkit-scrollbar-thumb,
-.upgrades-panel::-webkit-scrollbar-thumb,
 .user-panel .users-list::-webkit-scrollbar-thumb {
   background: rgba(124, 246, 255, 0.35);
   border-radius: 999px;
 }
 
 .customization-panel::-webkit-scrollbar-thumb:hover,
-.upgrades-panel::-webkit-scrollbar-thumb:hover,
 .user-panel .users-list::-webkit-scrollbar-thumb:hover {
   background: rgba(124, 246, 255, 0.55);
 }
 
 /* ---------------------------------------------------------------------------------------
  * Mobile bands (AC-30). Top band: reserve the users pill's width in the HUD with sizing
- * only, keeping both base corners unchanged. Bottom band: both panels span the viewport
- * above the always-visible bottom-left toggle; while customization is open the upgrades
- * panel is hidden instead of overlapping it. The revealing panel stays a bottom sheet with
- * the accepted safe-area offsets and the layer-20 z-index.
+ * only, keeping the base corners unchanged. Bottom band: the hangar panel spans the
+ * viewport above the always-visible bottom-left toggle. The revealing panel stays a
+ * bottom sheet with the accepted safe-area offsets and the layer-20 z-index.
  * ------------------------------------------------------------------------------------- */
 
 @media (max-width: 720px) {
@@ -1834,15 +1722,6 @@ main > canvas {
   .user-panel > .users-badge {
     padding: 0.5rem 0.5rem;
     font-size: 0.8rem;
-  }
-
-  .upgrades-panel {
-    left: calc(1rem + env(safe-area-inset-left, 0px));
-    right: calc(1rem + env(safe-area-inset-right, 0px));
-    bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
-    max-width: none;
-    max-height: 35vh;
-    overflow-y: auto;
   }
 
   .customization-panel {
@@ -1895,14 +1774,9 @@ main > canvas {
     z-index: 20;
   }
 
-  /* Phone band: the link clears the 44 px hangar toggle; the panels lift above the link. */
+  /* Phone band: the link clears the 44 px hangar toggle; the panel lifts above the link. */
   .support-link {
     bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  main[data-support-link='true'] .upgrades-panel {
-    bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
-    max-height: calc(35vh - 3.5rem);
   }
 
   main[data-support-link='true'] .customization-panel {
@@ -1913,10 +1787,6 @@ main > canvas {
   main[data-support-link='true'] .customization-panel[data-reveal-active='true'] {
     bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
     max-height: calc(60vh - 3.5rem);
-  }
-
-  main[data-customization-open='true'] .upgrades-panel {
-    display: none;
   }
 
   .activity-feed {
@@ -1963,7 +1833,6 @@ main[data-reduced-motion='true'] .hud-coin-pop,
 main[data-reduced-motion='true'] .gf-live-dot,
 main[data-reduced-motion='true'] .connection-dot,
 main[data-reduced-motion='true'] .customization-toggle,
-main[data-reduced-motion='true'] .upgrade-buy,
 main[data-reduced-motion='true'] .support-link,
 main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true']),
 main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])::before,
@@ -1991,11 +1860,6 @@ main[data-reduced-motion='true'] .customization-panel[data-reveal-active='true']
   .user-panel .users-list::before,
   .user-panel .users-list::after,
   .user-panel .users-list .users-list-title,
-  .upgrades-panel,
-  .upgrades-panel::before,
-  .upgrades-panel::after,
-  .upgrade-row,
-  .upgrade-buy,
   .support-link,
   .customization-toggle,
   .customization-panel,
@@ -2013,7 +1877,6 @@ main[data-reduced-motion='true'] .customization-panel[data-reveal-active='true']
   .leaderboard li,
   .hud-coin-pop,
   .customization-slot,
-  .upgrade-row[data-purchased='true'],
   .lootbox-reveal,
   .lootbox-flash,
   .lootbox-reveal-card,

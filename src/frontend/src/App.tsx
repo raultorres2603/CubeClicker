@@ -20,7 +20,6 @@ import { Leaderboard } from './ui/Leaderboard';
 import { LevelCompleteBanner } from './ui/LevelCompleteBanner';
 import { PerfOverlay } from './ui/PerfOverlay';
 import { isPerfOverlayEnabled } from './perf/overlay';
-import { UpgradesPanel } from './ui/UpgradesPanel';
 import { UserPanel } from './ui/UserPanel';
 import { AuthMenu } from './ui/AuthMenu';
 import { VerificationPending } from './ui/VerificationPending';
@@ -602,15 +601,6 @@ export function App(props: Record<string, unknown> = {}): ReactElement {
         onSpectate={session.spectateMember}
         onReturn={session.returnToOwnCube}
       />
-      {welcomed ? (
-        <UpgradesPanel
-          upgrades={snapshot.upgrades ?? {}}
-          coins={snapshot.stats.coins ?? 0}
-          mode={mode}
-          reducedMotion={snapshot.reducedMotion}
-          onPurchase={session.purchaseUpgrade}
-        />
-      ) : null}
       {welcomed ? (
         <CustomizationToggle
           open={customizationOpen}

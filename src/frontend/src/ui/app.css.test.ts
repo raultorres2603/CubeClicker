@@ -97,7 +97,6 @@ function declarations(body: string): Map<string, string> {
 
 const SHARED_FRAME_SELECTORS = [
   '.hud-panel',
-  '.upgrades-panel',
   '.customization-panel',
   '.activity-feed',
   '.leaderboard',
@@ -182,7 +181,6 @@ describe('Neon Forge tokens (AC-17)', () => {
       '--users-badge-top: #d63a2f;',
       '--users-badge-bottom: #a51f1f;',
       '--coin-gold: #ffcc66;',
-      '--upgrade-green: #16a34a;',
     ]) {
       expect(gameViewCss).toContain(token);
     }
@@ -520,7 +518,7 @@ describe('typography (AC-29)', () => {
   it('declares the panel-title role on every gameplay title and the auth wordmark', () => {
     const titles = declarations(
       ruleBody(
-        '.hud-title, .upgrades-title, .activity-feed-title, .leaderboard-title, .customization-title, .users-list-title',
+        '.hud-title, .activity-feed-title, .leaderboard-title, .customization-title, .users-list-title',
       ),
     );
     expect(titles.get('font-size')).toBe('0.72rem');
@@ -549,7 +547,7 @@ describe('typography (AC-29)', () => {
   it('declares the button role on every shell control', () => {
     const buttons = declarations(
       ruleBody(
-        '.gf-cta, .upgrade-buy, .customization-equip, .customization-unequip, .users-badge, .connection-banner button',
+        '.gf-cta, .customization-equip, .customization-unequip, .users-badge, .connection-banner button',
       ),
     );
     expect(buttons.get('font-size')).toBe('0.9rem');
@@ -623,7 +621,7 @@ describe('responsive fit and reduced motion (AC-31)', () => {
     expect(users.get('right')).toBe('calc(1rem + env(safe-area-inset-right, 0px))');
   });
 
-  it('keeps the accepted customization/upgrades/toggle placements', () => {
+  it('keeps the accepted customization/toggle placements', () => {
     const panel = declarations(ruleBody('.customization-panel'));
     expect(panel.get('position')).toBe('absolute');
     expect(panel.get('top')).toBe('auto');
@@ -635,11 +633,21 @@ describe('responsive fit and reduced motion (AC-31)', () => {
     expect(toggle.get('position')).toBe('absolute');
     expect(toggle.get('bottom')).toBe('calc(1rem + env(safe-area-inset-bottom, 0px))');
     expect(toggle.get('left')).toBe('calc(1rem + env(safe-area-inset-left, 0px))');
+  });
 
-    const upgrades = declarations(ruleBody('.upgrades-panel'));
-    expect(upgrades.get('position')).toBe('absolute');
-    expect(upgrades.get('bottom')).toBe('calc(1rem + env(safe-area-inset-bottom, 0px))');
-    expect(upgrades.get('right')).toBe('calc(1rem + env(safe-area-inset-right, 0px))');
+  it('removes every upgrade selector, token and glyph from both stylesheets (AC-2, AC-14)', () => {
+    const upgradeIdentifiers =
+      /UpgradesPanel|upgrades-panel|upgrades-title|upgrades-balance|upgrade-row|upgrade-pip|upgrade-buy|data-affordable|data-purchased|data-filled|--upgrade-green|--motion-upgrade-pulse-ms/;
+    for (const [name, source] of [
+      ['app.css', rawCss],
+      ['game-view.css', rawGameViewCss],
+    ] as const) {
+      expect(source, `${name} keeps no upgrade identifier`).not.toMatch(upgradeIdentifiers);
+      expect(source, `${name} keeps no upgrade wording`).not.toMatch(/upgrade/i);
+    }
+    // The panel's open-state hide had no remaining target, so the rule is gone too.
+    expect(rawCss).not.toContain('data-customization-open');
+    expect(rawGameViewCss).not.toContain('data-customization-open');
   });
 
   it('keeps the accepted HUD blink and minimize affordance', () => {

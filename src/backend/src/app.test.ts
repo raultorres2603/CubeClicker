@@ -17,9 +17,8 @@ import {
   type SmtpTransportOptions,
 } from './auth/email.js';
 import type { PartId } from './game/parts.js';
-import { roundCoins, idleCoins } from './game/economy.js';
 import { buildLoggerOptions } from './observability/logging.js';
-import { METRIC_DEFINITIONS, type MetricDefinition } from './observability/metrics.js';
+import { METRIC_DEFINITIONS, createMetrics, type MetricDefinition } from './observability/metrics.js';
 
 interface HelloEnvelope {
   type: unknown;
@@ -1730,159 +1729,6 @@ describe('account economy integration (T12)', () => {
   });
 });
 
-describe('spending upgrades integration (T5)', () => {
-  it('account join with seeded upgrades returns persisted levels in welcome.upgrades', async () => {
-    const repo = new InMemoryEconomyRepository();
-    await repo.credit('u1', { coins: 100 });
-    await repo.purchaseUpgrade('u1', 'mini_cube_value', 10, 0);
-    await repo.purchaseUpgrade('u1', 'mini_cube_value', 20, 1);
-
-    const app = buildApp({}, {
-      auth: {
-        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
-        economy: repo,
-      },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const client = await connectClient(url);
-
-    try {
-      expect(helloOf(await client.next()).type).toBe('hello');
-      client.send({ type: 'join' });
-      const welcome = welcomeOf(await client.next());
-      expect(welcome.upgrades).toEqual({ mini_cube_value: 2 });
-      expect(welcome.economy).toEqual({ coins: 70, clicks: 0, facesDestroyed: 0, cubesDestroyed: 0 });
-    } finally {
-      client.close();
-      await app.close();
-    }
-  });
-
-  it('purchaseUpgrade debits coins and broadcasts economyUpdate + upgradesUpdate', async () => {
-    const repo = new InMemoryEconomyRepository();
-    await repo.credit('u1', { coins: 100 });
-
-    const app = buildApp({}, {
-      auth: {
-        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
-        economy: repo,
-      },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const client = await connectClient(url);
-
-    try {
-      expect(helloOf(await client.next()).type).toBe('hello');
-      client.send({ type: 'join' });
-      const welcome = welcomeOf(await client.next());
-      expect(welcome.playerId).toBe('p1');
-
-      client.send({ type: 'purchaseUpgrade', upgradeId: 'mini_cube_value' });
-      await flushMicrotasks();
-
-      const update = await client.next();
-      expect(update).toEqual({
-        type: 'economyUpdate',
-        coins: 90,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-
-      const upgrades = await client.next();
-      expect(upgrades).toEqual({
-        type: 'upgradesUpdate',
-        upgrades: { mini_cube_value: 1 },
-      });
-
-      expect(await repo.findByUserId('u1')).toEqual({
-        coins: 90,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-      expect(await repo.findUpgradesByUserId('u1')).toEqual({ mini_cube_value: 1 });
-    } finally {
-      client.close();
-      await app.close();
-    }
-  });
-
-  it('purchaseUpgrade with insufficient funds sends error and persists nothing', async () => {
-    const repo = new InMemoryEconomyRepository();
-    await repo.credit('u1', { coins: 5 });
-
-    const app = buildApp({}, {
-      auth: {
-        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
-        economy: repo,
-      },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const client = await connectClient(url);
-
-    try {
-      expect(helloOf(await client.next()).type).toBe('hello');
-      client.send({ type: 'join' });
-      const welcome = welcomeOf(await client.next());
-      expect(welcome.playerId).toBe('p1');
-
-      client.send({ type: 'purchaseUpgrade', upgradeId: 'mini_cube_value' });
-      await flushMicrotasks();
-
-      const reply = await client.next();
-      expect(reply).toEqual({ type: 'error', code: 'insufficient_funds' });
-
-      const maybeUpdate = await nextOrTimeout(client, 50);
-      expect(maybeUpdate).toBeNull();
-
-      expect(await repo.findByUserId('u1')).toEqual({
-        coins: 5,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-      expect(await repo.findUpgradesByUserId('u1')).toEqual({});
-    } finally {
-      client.close();
-      await app.close();
-    }
-  });
-
-  it('guest purchase does not persist or broadcast', async () => {
-    const repo = new InMemoryEconomyRepository();
-
-    const app = buildApp({}, {
-      auth: { economy: repo },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const client = await connectClient(url);
-
-    try {
-      expect(helloOf(await client.next()).type).toBe('hello');
-      client.send({ type: 'join' });
-      const welcome = welcomeOf(await client.next());
-      expect(welcome.playerId).toBe('p1');
-
-      client.send({ type: 'purchaseUpgrade', upgradeId: 'mini_cube_value' });
-      await flushMicrotasks();
-
-      const maybeMessage = await nextOrTimeout(client, 50);
-      expect(maybeMessage).toBeNull();
-
-      expect(await repo.findByUserId('u1')).toBeNull();
-      expect(await repo.findUpgradesByUserId('u1')).toEqual({});
-    } finally {
-      client.close();
-      await app.close();
-    }
-  });
-});
-
 describe('idle accrual integration (T5)', () => {
   it('account join with stale last_seen_at accrues and returns post-accrual totals', async () => {
     let now = 0;
@@ -1913,7 +1759,7 @@ describe('idle accrual integration (T5)', () => {
 
       // Accrual broadcasts economyUpdate before welcome.
       const update = await client.next();
-      const expectedCoins = roundCoins(5 + idleCoins(120_000, {}));
+      const expectedCoins = 6.2;
       expect(update).toEqual({
         type: 'economyUpdate',
         coins: expectedCoins,
@@ -1937,53 +1783,6 @@ describe('idle accrual integration (T5)', () => {
         cubesDestroyed: 0,
       });
       expect(await repo.findLastSeenAt('u1')).toBe(120_000);
-    } finally {
-      client.close();
-      await app.close();
-    }
-  });
-
-  it('account join with stale last_seen_at and upgrades accrues with upgrade multiplier', async () => {
-    let now = 0;
-    const nowFn = () => now;
-    const repo = new InMemoryEconomyRepository({ now: nowFn });
-    await repo.credit('u1', { coins: 100 });
-    await repo.purchaseUpgrade('u1', 'mini_cube_value', 10, 0);
-    await repo.touchLastSeen('u1', 0, null);
-
-    now = 60_000;
-
-    const app = buildApp({}, {
-      now: nowFn,
-      auth: {
-        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
-        economy: repo,
-      },
-    });
-    await app.listen({ host: '127.0.0.1', port: 0 });
-    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
-    const client = await connectClient(url);
-
-    try {
-      expect(helloOf(await client.next()).type).toBe('hello');
-      client.send({ type: 'join' });
-      await flushMicrotasks();
-
-      const update = await client.next();
-      const expectedCoins = roundCoins(90 + idleCoins(60_000, { mini_cube_value: 1 }));
-      expect(update).toEqual({
-        type: 'economyUpdate',
-        coins: expectedCoins,
-        clicks: 0,
-        facesDestroyed: 0,
-        cubesDestroyed: 0,
-      });
-
-      const welcome = welcomeOf(await client.next());
-      expect(welcome.upgrades).toEqual({ mini_cube_value: 1 });
-      expect(welcome.economy.coins).toBe(expectedCoins);
-
-      expect(await repo.findLastSeenAt('u1')).toBe(60_000);
     } finally {
       client.close();
       await app.close();
@@ -2022,6 +1821,67 @@ describe('idle accrual integration (T5)', () => {
       expect(maybeUpdate).toBeNull();
 
       expect(await repo.findLastSeenAt('u1')).toBe(now);
+    } finally {
+      client.close();
+      await app.close();
+    }
+  });
+});
+
+describe('removed upgrade frames integration (T1)', () => {
+  it('answers a joined account purchaseUpgrade with exactly bad_message and writes nothing (AC-4)', async () => {
+    const nowFn = () => 0;
+    const repo = new InMemoryEconomyRepository({ now: nowFn });
+    await repo.credit('u1', { coins: 100 });
+    // Pin last_seen_at to the hub clock: 0 elapsed, so the join applies no idle credit.
+    await repo.touchLastSeen('u1', 0, null);
+    const metrics = createMetrics();
+
+    const app = buildApp({}, {
+      now: nowFn,
+      metrics,
+      auth: {
+        sessionResolver: () => ({ userId: 'u1', username: 'alice', verified: true }),
+        economy: repo,
+      },
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const url = `ws://127.0.0.1:${listenPort(app)}/ws`;
+    const client = await connectClient(url);
+
+    try {
+      expect(helloOf(await client.next()).type).toBe('hello');
+      client.send({ type: 'join' });
+      const welcome = welcomeOf(await client.next());
+      expect(welcome.economy).toEqual({
+        coins: 100,
+        clicks: 0,
+        facesDestroyed: 0,
+        cubesDestroyed: 0,
+      });
+      // AC-12 (welcome half): no upgrades property exists on the placement payload.
+      expect(welcome).not.toHaveProperty('upgrades');
+
+      client.send({ type: 'purchaseUpgrade', upgradeId: 'mini_cube_value' });
+      expect(await client.next()).toEqual({ type: 'error', code: 'bad_message' });
+
+      // Exactly one reply: no economyUpdate, no upgradesUpdate and nothing else follows.
+      expect(await nextOrTimeout(client, 50)).toBeNull();
+
+      // The stale frame is counted as an invalid received frame, and no upgrade series exists.
+      const scrape = await app.inject({ method: 'GET', url: '/metrics' });
+      expect(scrape.statusCode).toBe(200);
+      expect(scrape.body).toContain('cubeclicker_ws_messages_received_total{type="invalid"} 1');
+      expect(scrape.body).not.toContain('purchaseUpgrade');
+      expect(scrape.body).not.toContain('upgradesUpdate');
+
+      // The stored economy is untouched (100 seeded coins, no debit, no idle credit).
+      expect(await repo.findByUserId('u1')).toEqual({
+        coins: 100,
+        clicks: 0,
+        facesDestroyed: 0,
+        cubesDestroyed: 0,
+      });
     } finally {
       client.close();
       await app.close();
