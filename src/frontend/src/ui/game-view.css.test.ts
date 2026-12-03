@@ -235,7 +235,6 @@ function withGameStyles(markup: string, run: (root: HTMLElement) => void): void 
 
 const SURFACE_SELECTORS = [
   '.hud-panel',
-  '.upgrades-panel',
   '.customization-panel',
   '.activity-feed',
   '.leaderboard',
@@ -256,11 +255,6 @@ const OS_REDUCED_SELECTOR_PARTS = [
   '.user-panel .users-list::before',
   '.user-panel .users-list::after',
   '.user-panel .users-list .users-list-title',
-  '.upgrades-panel',
-  '.upgrades-panel::before',
-  '.upgrades-panel::after',
-  '.upgrade-row',
-  '.upgrade-buy',
   '.support-link',
   '.customization-toggle',
   '.customization-panel',
@@ -278,7 +272,6 @@ const OS_REDUCED_SELECTOR_PARTS = [
   '.leaderboard li',
   '.hud-coin-pop',
   '.customization-slot',
-  ".upgrade-row[data-purchased='true']",
   '.lootbox-reveal',
   '.lootbox-flash',
   '.lootbox-reveal-card',
@@ -311,7 +304,6 @@ const SESSION_REDUCED_SELECTOR_PARTS = [
   "main[data-reduced-motion='true'] .gf-live-dot",
   "main[data-reduced-motion='true'] .connection-dot",
   "main[data-reduced-motion='true'] .customization-toggle",
-  "main[data-reduced-motion='true'] .upgrade-buy",
   "main[data-reduced-motion='true'] .support-link",
   "main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])",
   "main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])::before",
@@ -329,7 +321,7 @@ const SESSION_REDUCED_SELECTOR_PARTS = [
 const SESSION_REDUCED_SELECTOR = SESSION_REDUCED_SELECTOR_PARTS.join(', ');
 
 describe('accepted gameplay tokens (AC-17)', () => {
-  it('declares exactly one :root block with exactly the nine pinned tokens', () => {
+  it('declares exactly one :root block with exactly the eight pinned tokens', () => {
     const rootRules = rules.filter((rule) => rule.selector === ':root');
     expect(rootRules).toHaveLength(1);
     expect(declarationList(rootRules[0]!.body)).toEqual([
@@ -341,7 +333,6 @@ describe('accepted gameplay tokens (AC-17)', () => {
       '--users-badge-top: #d63a2f',
       '--users-badge-bottom: #a51f1f',
       '--coin-gold: #ffcc66',
-      '--upgrade-green: #16a34a',
     ]);
   });
 
@@ -355,7 +346,6 @@ describe('accepted gameplay tokens (AC-17)', () => {
       ['--users-badge-top', 'USERS_BADGE_TOP', '#d63a2f'],
       ['--users-badge-bottom', 'USERS_BADGE_BOTTOM', '#a51f1f'],
       ['--coin-gold', 'COIN_GOLD', '#ffcc66'],
-      ['--upgrade-green', 'UPGRADE_GREEN', '#16a34a'],
     ] as const;
     const root = declarations(ruleBody(':root'));
 
@@ -396,16 +386,16 @@ describe('Neon Forge frame ownership (AC-18)', () => {
 
   it('keeps the one shared frame and the whole AC-29 typography block in app.css', () => {
     expect(appCssSource).toContain(
-      '.hud-panel,\n.upgrades-panel,\n.customization-panel,\n.activity-feed,\n.leaderboard,\n.user-panel .users-list,\n.connection-banner,\n.phase-announcement,\n.auth-panel,\n.auth-error,\nmain > section {',
+      '.hud-panel,\n.customization-panel,\n.activity-feed,\n.leaderboard,\n.user-panel .users-list,\n.connection-banner,\n.phase-announcement,\n.auth-panel,\n.auth-error,\nmain > section {',
     );
     expect(appCssSource).toContain(
-      '.hud-title,\n.upgrades-title,\n.activity-feed-title,\n.leaderboard-title,\n.customization-title,\n.users-list-title {',
+      '.hud-title,\n.activity-feed-title,\n.leaderboard-title,\n.customization-title,\n.users-list-title {',
     );
   });
 });
 
 describe('accepted placements and typography ownership (AC-18, AC-29)', () => {
-  it('reads the four corner placements from app.css with safe-area offsets', () => {
+  it('reads the three corner placements from app.css with safe-area offsets', () => {
     const hud = declarations(findFirstRule(appRules, 'main > section').body);
     expect(hud.get('position')).toBe('absolute');
     expect(hud.get('top')).toBe('calc(1rem + env(safe-area-inset-top, 0px))');
@@ -416,15 +406,15 @@ describe('accepted placements and typography ownership (AC-18, AC-29)', () => {
     expect(users.get('top')).toBe('calc(1rem + env(safe-area-inset-top, 0px))');
     expect(users.get('right')).toBe('calc(1rem + env(safe-area-inset-right, 0px))');
 
+    const panel = declarations(findRule(appRules, '.customization-panel').body);
+    expect(panel.get('position')).toBe('absolute');
+    expect(panel.get('bottom')).toBe('calc(4rem + env(safe-area-inset-bottom, 0px))');
+    expect(panel.get('left')).toBe('calc(1rem + env(safe-area-inset-left, 0px))');
+
     const toggle = declarations(findRule(appRules, '.customization-toggle').body);
     expect(toggle.get('position')).toBe('absolute');
     expect(toggle.get('bottom')).toBe('calc(1rem + env(safe-area-inset-bottom, 0px))');
     expect(toggle.get('left')).toBe('calc(1rem + env(safe-area-inset-left, 0px))');
-
-    const upgrades = declarations(findRule(appRules, '.upgrades-panel').body);
-    expect(upgrades.get('position')).toBe('absolute');
-    expect(upgrades.get('bottom')).toBe('calc(1rem + env(safe-area-inset-bottom, 0px))');
-    expect(upgrades.get('right')).toBe('calc(1rem + env(safe-area-inset-right, 0px))');
   });
 
   it('adds no base position offsets for the gameplay surface elements', () => {
@@ -432,7 +422,6 @@ describe('accepted placements and typography ownership (AC-18, AC-29)', () => {
     const baseRules = parseRules(baseSource);
     const baseSelectors = [
       '.hud-panel',
-      '.upgrades-panel',
       '.customization-panel',
       '.user-panel > .users-badge',
       '.users-list',
@@ -458,7 +447,6 @@ describe('accepted placements and typography ownership (AC-18, AC-29)', () => {
       /^(?:font-size|font-weight|letter-spacing|text-transform|font-family|line-height|font-variant-numeric)\s*:/;
     const ac29Selectors = [
       '.hud-title',
-      '.upgrades-title',
       '.activity-feed-title',
       '.leaderboard-title',
       '.customization-title',
@@ -487,7 +475,6 @@ describe('accepted placements and typography ownership (AC-18, AC-29)', () => {
       declarationList(findRule(rules, '.activity-feed-title, .leaderboard-title').body),
     ).toEqual(['margin-bottom: 0.35rem']);
     expect(declarationList(ruleBody('.users-list-title'))).toEqual(['margin-bottom: 0.45rem']);
-    expect(declarationList(ruleBody('.upgrades-title'))).toEqual(['margin-bottom: 0.1rem']);
   });
 });
 
@@ -540,7 +527,7 @@ describe('HUD layout and minimized contract (AC-19)', () => {
     expect(
       declarationList(
         ruleBody(
-          '.hud-row svg, .hud-resources [data-resource] svg, .user-panel > .users-badge svg, .upgrade-row svg, .customization-toggle svg',
+          '.hud-row svg, .hud-resources [data-resource] svg, .user-panel > .users-badge svg, .customization-toggle svg',
         ),
       ),
     ).toEqual(['width: 1.15rem', 'height: 1.15rem', 'flex: none', 'vertical-align: middle']);
@@ -811,7 +798,7 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     const panelZ = Number(
       declarations(
         ruleBody(
-          '.hud-panel, .upgrades-panel, .customization-panel, .activity-feed, .leaderboard, .user-panel .users-list, .connection-banner, .phase-announcement, .user-panel, .game-runtime-status, .game-runtime-error, main > section',
+          '.hud-panel, .customization-panel, .activity-feed, .leaderboard, .user-panel .users-list, .connection-banner, .phase-announcement, .user-panel, .game-runtime-status, .game-runtime-error, main > section',
         ),
       ).get('z-index'),
     );
@@ -881,14 +868,13 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     ).toEqual(['bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px))']);
   });
 
-  it('pins the four exact clearance-band rules in exactly one band block (AC-5b)', () => {
+  it('pins the three exact clearance-band rules in exactly one band block (AC-5b, AC-14)', () => {
     expect(
       rules.filter((rule) => rule.selector === '@media (min-width: 721px) and (max-width: 1024px)'),
     ).toHaveLength(1);
     expect(bandRules.map((rule) => rule.selector)).toEqual([
       "main[data-support-link='true'] .support-link",
       "main[data-support-link='true'] .phase-announcement",
-      "main[data-support-link='true'] .upgrades-panel",
       "main[data-support-link='true'] .customization-panel:not([data-reveal-active='true'])",
     ]);
     expect(declarationList(bandRules[0]!.body)).toEqual([
@@ -898,10 +884,6 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
       'bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px))',
     ]);
     expect(declarationList(bandRules[2]!.body)).toEqual([
-      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
-      'max-height: calc(60vh - 7.5rem)',
-    ]);
-    expect(declarationList(bandRules[3]!.body)).toEqual([
       'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
       'max-height: calc(60vh - 4.5rem)',
     ]);
@@ -930,15 +912,9 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     ).toBe(false);
   });
 
-  it('pins the phone link override and the three lifted panel rules (AC-5c, AC-7)', () => {
+  it('pins the phone link override and the two lifted hangar rules (AC-5c, AC-7, AC-14)', () => {
     expect(declarationList(findRule(phoneRules, '.support-link').body)).toEqual([
       'bottom: calc(5rem + env(safe-area-inset-bottom, 0px))',
-    ]);
-    expect(
-      declarationList(findRule(phoneRules, "main[data-support-link='true'] .upgrades-panel").body),
-    ).toEqual([
-      'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
-      'max-height: calc(35vh - 3.5rem)',
     ]);
     expect(
       declarationList(findRule(phoneRules, "main[data-support-link='true'] .customization-panel").body),
@@ -957,10 +933,9 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
       'bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px))',
       'max-height: calc(60vh - 3.5rem)',
     ]);
-    // The accepted customization-open upgrades hide is kept, r2 F6.
-    expect(
-      declarationList(findRule(phoneRules, "main[data-customization-open='true'] .upgrades-panel").body),
-    ).toEqual(['display: none']);
+    // The upgrades panel and its open-state hide had no remaining target: both are gone.
+    expect(phoneRules.some((rule) => rule.selector.includes('upgrades-panel'))).toBe(false);
+    expect(phoneRules.some((rule) => rule.selector.includes('data-customization-open'))).toBe(false);
   });
 
   it('never hides the link in any band, at the marker or on the phone (AC-7)', () => {
@@ -1001,7 +976,7 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     ]);
   });
 
-  it('derives the three-band clearance arithmetic from the parsed declarations (AC-5)', () => {
+  it('derives the three-band clearance arithmetic from the parsed declarations (AC-5, AC-14)', () => {
     const link = declarations(ruleBody('.support-link'));
     const linkBottom = bottomRem(ruleBody('.support-link'));
     const linkHeight = Number.parseInt(link.get('min-height') ?? '', 10) / 16;
@@ -1023,7 +998,6 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     const bandAnnouncement = bottomRem(
       findRule(bandRules, "main[data-support-link='true'] .phase-announcement").body,
     );
-    const bandUpgrades = findRule(bandRules, "main[data-support-link='true'] .upgrades-panel");
     const bandHangar = findRule(
       bandRules,
       "main[data-support-link='true'] .customization-panel:not([data-reveal-active='true'])",
@@ -1041,29 +1015,21 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     expect(bandLink - (toggleBottom + toggleHeight)).toBe(1.25);
     expect(bandAnnouncement).toBe(1.5);
     expect(bandLink - (bandAnnouncement + ANNOUNCEMENT_HEIGHT_REM)).toBe(0.5);
-    expect(bottomRem(bandUpgrades.body)).toBe(8.5);
     expect(bottomRem(bandHangar.body)).toBe(8.5);
-    expect(bottomRem(bandUpgrades.body) - (bandLink + linkHeight)).toBe(0.75);
+    expect(bottomRem(bandHangar.body) - (bandLink + linkHeight)).toBe(0.75);
 
-    // Top-edge preservation: each panel lift equals its max-height reduction.
-    const upgradesBaseBottom = bottomRem(findRule(appRules, '.upgrades-panel').body);
+    // Top-edge preservation: the hangar lift equals its max-height reduction.
     const hangarBaseBottom = bottomRem(findRule(appRules, '.customization-panel').body);
-    expect(upgradesBaseBottom).toBe(1);
     expect(hangarBaseBottom).toBe(4);
-    expect(bottomRem(bandUpgrades.body) - upgradesBaseBottom).toBe(
-      maxHeightReductionRem(bandUpgrades.body),
-    );
-    expect(bottomRem(bandUpgrades.body) - upgradesBaseBottom).toBe(7.5);
     expect(bottomRem(bandHangar.body) - hangarBaseBottom).toBe(
       maxHeightReductionRem(bandHangar.body),
     );
     expect(bottomRem(bandHangar.body) - hangarBaseBottom).toBe(4.5);
 
     // Phone: the shared accepted 5rem base lifts to 8.5rem; the 3.5rem reduction preserves tops.
-    const phoneBaseBottom = bottomRem(findRule(phoneRules, '.upgrades-panel').body);
+    const phoneBaseBottom = bottomRem(findRule(phoneRules, '.customization-panel').body);
     const phoneLink = bottomRem(findRule(phoneRules, '.support-link').body);
     const phoneAnnouncement = bottomRem(findRule(appRules, '.phase-announcement').body);
-    const phoneUpgrades = findRule(phoneRules, "main[data-support-link='true'] .upgrades-panel");
     const phoneHangar = findRule(phoneRules, "main[data-support-link='true'] .customization-panel");
     const phoneReveal = findRule(
       phoneRules,
@@ -1072,20 +1038,17 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     expect(phoneBaseBottom).toBe(5);
     expect(phoneAnnouncement).toBe(1.5);
     expect(phoneLink - (phoneAnnouncement + ANNOUNCEMENT_HEIGHT_REM)).toBe(0.5);
-    expect(bottomRem(phoneUpgrades.body) - (phoneLink + linkHeight)).toBe(0.75);
-    expect(bottomRem(phoneUpgrades.body) - phoneBaseBottom).toBe(
-      maxHeightReductionRem(phoneUpgrades.body),
-    );
-    expect(bottomRem(phoneUpgrades.body) - phoneBaseBottom).toBe(3.5);
+    expect(bottomRem(phoneHangar.body) - (phoneLink + linkHeight)).toBe(0.75);
     expect(bottomRem(phoneHangar.body) - phoneBaseBottom).toBe(
       maxHeightReductionRem(phoneHangar.body),
     );
+    expect(bottomRem(phoneHangar.body) - phoneBaseBottom).toBe(3.5);
     expect(bottomRem(phoneReveal.body) - phoneBaseBottom).toBe(
       maxHeightReductionRem(phoneReveal.body),
     );
   });
 
-  it('keeps the 17 rem button clear of the corner panels at the 1024/1025 px edge (AC-5a, N2)', () => {
+  it('keeps the 17 rem button clear of the remaining hangar panel at the 1024/1025 px edge (AC-5a, AC-14, N2)', () => {
     const bandBounds = firstCapturedNumber(
       findRule(rules, '@media (min-width: 721px) and (max-width: 1024px)').selector,
       /min-width: (\d+)px/,
@@ -1099,14 +1062,10 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
     );
     expect(bandMaxWidth).toBe(1024);
 
-    const panel = declarations(findRule(appRules, '.upgrades-panel').body);
+    const panel = declarations(findRule(appRules, '.customization-panel').body);
     const panelWidthPx =
-      firstCapturedNumber(
-        declarations(ruleBody('.upgrades-panel')).get('max-width') ?? '',
-        /^min\((\d+)rem,/,
-        'panel max-width',
-      ) * 16;
-    const insetPx = firstCapturedNumber(panel.get('right') ?? '', /^calc\((\d+)rem/, 'panel inset') * 16;
+      firstCapturedNumber(panel.get('max-width') ?? '', /^min\((\d+)rem,/, 'panel max-width') * 16;
+    const insetPx = firstCapturedNumber(panel.get('left') ?? '', /^calc\((\d+)rem/, 'panel inset') * 16;
     expect(panelWidthPx).toBe(352);
     expect(insetPx).toBe(16);
 
@@ -1116,27 +1075,20 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
 
     for (const viewport of [1024, 1025]) {
       const centeredLeft = viewport / 2 - buttonWidthPx / 2;
-      const centeredRight = viewport / 2 + buttonWidthPx / 2;
-      const upgradesLeft = viewport - insetPx - panelWidthPx;
       const hangarRight = insetPx + panelWidthPx;
-      expect(upgradesLeft - centeredRight).toBeGreaterThanOrEqual(8);
       expect(centeredLeft - hangarRight).toBeGreaterThanOrEqual(8);
     }
 
     // Exact identity at the pinned edges.
-    expect(1024 / 2 + buttonWidthPx / 2).toBe(648);
-    expect(1024 - insetPx - panelWidthPx).toBe(656);
-    expect(insetPx + panelWidthPx).toBe(368);
     expect(1024 / 2 - buttonWidthPx / 2).toBe(376);
-    expect(1025 / 2 + buttonWidthPx / 2).toBe(648.5);
-    expect(1025 - insetPx - panelWidthPx).toBe(657);
-    expect(657 - 648.5).toBeGreaterThanOrEqual(8);
+    expect(insetPx + panelWidthPx).toBe(368);
+    expect(376 - 368).toBe(8);
+    expect(1025 / 2 - buttonWidthPx / 2).toBe(376.5);
+    expect(376.5 - 368).toBe(8.5);
 
-    // Above the band (1025 px) the corner panels return to their accepted bases.
+    // The bottom-right region is free (no panel rule) and the hangar returns to its base above the band.
+    expect(appCssSource).not.toMatch(/upgrades-panel/);
     expect(1025).toBeGreaterThan(bandMaxWidth);
-    expect(declarations(findRule(appRules, '.upgrades-panel').body).get('bottom')).toBe(
-      'calc(1rem + env(safe-area-inset-bottom, 0px))',
-    );
     expect(declarations(findRule(appRules, '.customization-panel').body).get('bottom')).toBe(
       'calc(4rem + env(safe-area-inset-bottom, 0px))',
     );
@@ -1181,86 +1133,6 @@ describe('support link restyle and clearance (donation-button restyle AC-3, AC-4
       expect(style.transitionDuration).toBe('0s');
       expect(style.animationName).toBe('none');
     });
-  });
-});
-
-describe('upgrades chrome (AC-20, AC-28)', () => {
-  it('keeps the interactive scroll panel and its balance line', () => {
-    expect(declarationList(ruleBody('.upgrades-panel'))).toEqual([
-      'pointer-events: auto',
-      'max-width: min(22rem, calc(50vw - 1.5rem))',
-      'max-height: 60vh',
-      'overflow-x: hidden',
-      'overflow-y: auto',
-    ]);
-    expect(declarationList(ruleBody('.upgrades-balance'))).toEqual([
-      'margin: 0 0 0.35rem',
-      'color: var(--gf-gold)',
-      'font-size: 0.9rem',
-      'font-weight: 700',
-      'font-variant-numeric: tabular-nums',
-    ]);
-  });
-
-  it('lays the upgrade rows out as wrapping flex rows with an affordable cost accent', () => {
-    expect(declarationList(ruleBody('.upgrade-row'))).toEqual([
-      'display: flex',
-      'flex-wrap: wrap',
-      'align-items: center',
-      'gap: 0.25rem 0.5rem',
-      'padding: 0.5rem 0',
-      'border-top: 1px solid rgba(124, 246, 255, 0.18)',
-    ]);
-    expect(declarationList(ruleBody('.upgrade-row:first-child'))).toEqual(['border-top: none']);
-    expect(declarationList(ruleBody(".upgrade-row[data-affordable='true'] [data-cost]"))).toEqual([
-      'color: var(--gf-success)',
-    ]);
-  });
-
-  it('fills the level pips through the success channel', () => {
-    expect(declarationList(ruleBody('.upgrade-pips'))).toEqual([
-      'display: inline-flex',
-      'align-items: center',
-      'gap: 0.15rem',
-      'flex: none',
-    ]);
-    expect(declarationList(ruleBody('.upgrade-pip'))).toEqual([
-      'width: 0.45rem',
-      'height: 0.45rem',
-      'border: 1px solid var(--gf-rim)',
-      'border-radius: 999px',
-      'background: transparent',
-    ]);
-    expect(declarationList(ruleBody(".upgrade-pip[data-filled='true']"))).toEqual([
-      'border-color: var(--gf-success)',
-      'background: var(--gf-success)',
-    ]);
-  });
-
-  it('keeps the circular green buy control with the success rim', () => {
-    expect(declarationList(ruleBody('.upgrade-buy'))).toEqual([
-      'display: inline-flex',
-      'align-items: center',
-      'justify-content: center',
-      'border-radius: 50%',
-      'border: 1px solid var(--gf-success)',
-      'background: var(--upgrade-green)',
-      'color: #ffffff',
-      'min-width: 44px',
-      'min-height: 44px',
-      'padding: 0',
-      'font: inherit',
-      'font-size: 1.2rem',
-      'font-weight: 700',
-      'line-height: 1',
-      'cursor: pointer',
-      'transition: transform var(--motion-ui-button-press-ms) ease',
-    ]);
-    expect(declarationList(ruleBody('.upgrade-buy:disabled'))).toEqual([
-      'background: rgba(22, 163, 74, 0.35)',
-      'color: rgba(255, 255, 255, 0.6)',
-      'cursor: not-allowed',
-    ]);
   });
 });
 
@@ -1825,7 +1697,6 @@ describe('menu boot animation (AC-12, AC-13, AC-14, AC-15, AC-16, AC-18)', () =>
     // Negative sweep: no other shell surface may reference any menu beat.
     const bannedSurfaces = [
       '.hud-panel',
-      '.upgrades-panel',
       '.activity-feed',
       '.leaderboard',
       '.connection-banner',
@@ -1912,7 +1783,7 @@ describe('HUD minimize control (AC-21)', () => {
 });
 
 describe('themed scrollbars (AC-19)', () => {
-  const SCROLLBAR_SURFACES = '.customization-panel, .upgrades-panel, .user-panel .users-list';
+  const SCROLLBAR_SURFACES = '.customization-panel, .user-panel .users-list';
 
   it('adds one thin-scrollbar rule without merging into the accepted surface bodies', () => {
     expect(declarationList(ruleBody(SCROLLBAR_SURFACES))).toEqual([
@@ -1922,27 +1793,27 @@ describe('themed scrollbars (AC-19)', () => {
     expect(rules.filter((rule) => rule.selector === normalizeSelector(SCROLLBAR_SURFACES))).toHaveLength(1);
 
     // The scrollbar declarations live in their own rule: each surface keeps one base rule.
-    for (const selector of ['.customization-panel', '.upgrades-panel', '.user-panel .users-list']) {
+    for (const selector of ['.customization-panel', '.user-panel .users-list']) {
       expect(rules.filter((rule) => rule.selector === selector)).toHaveLength(1);
     }
   });
 
-  it('styles exactly the four WebKit scrollbar parts on the three surfaces', () => {
+  it('styles exactly the four WebKit scrollbar parts on the two surfaces', () => {
     const parts = [
       [
-        '.customization-panel::-webkit-scrollbar, .upgrades-panel::-webkit-scrollbar, .user-panel .users-list::-webkit-scrollbar',
+        '.customization-panel::-webkit-scrollbar, .user-panel .users-list::-webkit-scrollbar',
         ['width: 6px', 'height: 6px'],
       ],
       [
-        '.customization-panel::-webkit-scrollbar-track, .upgrades-panel::-webkit-scrollbar-track, .user-panel .users-list::-webkit-scrollbar-track',
+        '.customization-panel::-webkit-scrollbar-track, .user-panel .users-list::-webkit-scrollbar-track',
         ['background: transparent'],
       ],
       [
-        '.customization-panel::-webkit-scrollbar-thumb, .upgrades-panel::-webkit-scrollbar-thumb, .user-panel .users-list::-webkit-scrollbar-thumb',
+        '.customization-panel::-webkit-scrollbar-thumb, .user-panel .users-list::-webkit-scrollbar-thumb',
         ['background: rgba(124, 246, 255, 0.35)', 'border-radius: 999px'],
       ],
       [
-        '.customization-panel::-webkit-scrollbar-thumb:hover, .upgrades-panel::-webkit-scrollbar-thumb:hover, .user-panel .users-list::-webkit-scrollbar-thumb:hover',
+        '.customization-panel::-webkit-scrollbar-thumb:hover, .user-panel .users-list::-webkit-scrollbar-thumb:hover',
         ['background: rgba(124, 246, 255, 0.55)'],
       ],
     ] as const;
@@ -2064,11 +1935,11 @@ describe('reveal stage, rarity and epic flourish (AC-14)', () => {
     ]);
   });
 
-  it('gives the new reveal/toggle/buy controls the gf-focus ring', () => {
+  it('gives the new reveal/toggle controls the gf-focus ring', () => {
     expect(
       declarationList(
         ruleBody(
-          '.customization-reveal-equip:focus-visible, .customization-reveal-dismiss:focus-visible, .customization-toggle:focus-visible, .upgrade-buy:focus-visible',
+          '.customization-reveal-equip:focus-visible, .customization-reveal-dismiss:focus-visible, .customization-toggle:focus-visible',
         ),
       ),
     ).toEqual([
@@ -2431,7 +2302,7 @@ describe('ambience and layering (AC-27)', () => {
     expect(
       declarationList(
         ruleBody(
-          '.hud-panel, .upgrades-panel, .customization-panel, .activity-feed, .leaderboard, .user-panel .users-list, .connection-banner, .phase-announcement, .user-panel, .game-runtime-status, .game-runtime-error, main > section',
+          '.hud-panel, .customization-panel, .activity-feed, .leaderboard, .user-panel .users-list, .connection-banner, .phase-announcement, .user-panel, .game-runtime-status, .game-runtime-error, main > section',
         ),
       ),
     ).toEqual(['z-index: 3']);
@@ -2500,16 +2371,8 @@ describe('mobile bands (AC-30)', () => {
     expect(Number(reserve[1]) - Number(cap[1])).toBeGreaterThanOrEqual(0.5);
   });
 
-  it('stacks the upgrades and customization panels above the toggle', () => {
+  it('stacks the customization panel above the toggle', () => {
     const block = mediaRules('@media (max-width: 720px)');
-    expect(declarationList(findRule(block, '.upgrades-panel').body)).toEqual([
-      'left: calc(1rem + env(safe-area-inset-left, 0px))',
-      'right: calc(1rem + env(safe-area-inset-right, 0px))',
-      'bottom: calc(5rem + env(safe-area-inset-bottom, 0px))',
-      'max-width: none',
-      'max-height: 35vh',
-      'overflow-y: auto',
-    ]);
     expect(declarationList(findRule(block, '.customization-panel').body)).toEqual([
       'left: calc(1rem + env(safe-area-inset-left, 0px))',
       'right: calc(1rem + env(safe-area-inset-right, 0px))',
@@ -2518,9 +2381,9 @@ describe('mobile bands (AC-30)', () => {
       'max-height: 45vh',
       'overflow-y: auto',
     ]);
-    expect(
-      declarationList(findRule(block, "main[data-customization-open='true'] .upgrades-panel").body),
-    ).toEqual(['display: none']);
+    // No upgrades panel or open-state hide rule remains in the phone band.
+    expect(block.some((rule) => rule.selector.includes('upgrades-panel'))).toBe(false);
+    expect(block.some((rule) => rule.selector.includes('data-customization-open'))).toBe(false);
   });
 
   it('moves the feed and leaderboard below the HUD and caps them', () => {
@@ -2568,7 +2431,7 @@ describe('mobile bands (AC-30)', () => {
 describe('motion map (AC-32)', () => {
   const MAIN_RULE = 'main';
 
-  it('declares exactly the twenty-one CSS-mapped tokens on main, not :root', () => {
+  it('declares exactly the twenty CSS-mapped tokens on main, not :root', () => {
     expect(declarationList(ruleBody(MAIN_RULE))).toEqual([
       '--motion-coin-pop-ms: 1100ms',
       '--motion-loot-charge-ms: 420ms',
@@ -2582,7 +2445,6 @@ describe('motion map (AC-32)', () => {
       '--motion-banner-halo-ms: 250ms',
       '--motion-equip-row-ms: 260ms',
       '--motion-equip-pulse-ms: 260ms',
-      '--motion-upgrade-pulse-ms: 260ms',
       '--motion-ui-panel-enter-ms: 220ms',
       '--motion-ui-button-press-ms: 90ms',
       '--motion-ui-glow-pulse-ms: 2400ms',
@@ -2720,7 +2582,10 @@ describe('reduced motion (AC-14, AC-27, AC-31)', () => {
       ),
     ).toEqual([0, 3, 0]);
     expect(selectorSpecificity('.customization-tabpanel')).toEqual([0, 1, 0]);
-    expect(selectorSpecificity(SESSION_REDUCED_SELECTOR_PARTS[9] ?? '')).toEqual([0, 3, 1]);
+    expect(SESSION_REDUCED_SELECTOR_PARTS[8]).toBe(
+      "main[data-reduced-motion='true'] .customization-panel:not([data-reveal-active='true'])",
+    );
+    expect(selectorSpecificity(SESSION_REDUCED_SELECTOR_PARTS[8] ?? '')).toEqual([0, 3, 1]);
 
     // A bare `.customization-panel` (0,1,0) loses to the (0,2,0) boot: the scoped selector is
     // the fix, not the accepted bare one.
@@ -2910,9 +2775,6 @@ describe('stylesheet integration (AC-18, AC-19, AC-21, AC-27)', () => {
             <ul></ul>
           </section>
         </section>
-        <section class="upgrades-panel" aria-label="Upgrades">
-          <button class="upgrade-buy" type="button" aria-label="Buy"></button>
-        </section>
       </main>
     `;
 
@@ -2939,7 +2801,7 @@ describe('stylesheet integration (AC-18, AC-19, AC-21, AC-27)', () => {
       expect(window.getComputedStyle(hud).animationName).toBe('none');
       expect(window.getComputedStyle(hud).transitionDuration).toBe('0s');
 
-      for (const selector of ['.customization-toggle', '.upgrade-buy']) {
+      for (const selector of ['.customization-toggle']) {
         const element = root.querySelector(selector);
         if (element === null) throw new Error(`${selector} missing`);
         expect(window.getComputedStyle(element).transitionDuration).toBe('0s');
@@ -2997,7 +2859,6 @@ describe('stylesheet integration (AC-18, AC-19, AC-21, AC-27)', () => {
             <h2 class="users-list-title">Crew</h2>
           </section>
         </section>
-        <section class="upgrades-panel" aria-label="Upgrades"></section>
       </main>
     `;
 
@@ -3238,6 +3099,23 @@ describe('stylesheet integration (AC-18, AC-19, AC-21, AC-27)', () => {
   });
 });
 
+describe('upgrade removal guards (AC-2, AC-14)', () => {
+  it('keeps no upgrade selector, token, glyph or wording in either stylesheet', () => {
+    const upgradeIdentifiers =
+      /UpgradesPanel|upgrades-panel|upgrades-title|upgrades-balance|upgrade-row|upgrade-pip|upgrade-buy|data-affordable|data-purchased|data-filled|--upgrade-green|--motion-upgrade-pulse-ms/;
+    for (const [name, source] of [
+      ['game-view.css', css],
+      ['app.css', appCss],
+    ] as const) {
+      expect(source, `${name} keeps no upgrade identifier`).not.toMatch(upgradeIdentifiers);
+      expect(source, `${name} keeps no upgrade wording`).not.toMatch(/upgrade/i);
+    }
+    // The customization-open upgrades hide had no remaining target: the rule is gone.
+    expect(cssSource).not.toContain('data-customization-open');
+    expect(appCssSource).not.toContain('data-customization-open');
+  });
+});
+
 describe('stylesheet hygiene (AC-33, AC-34)', () => {
   it('never importance-flags a declaration', () => {
     expect(cssSource).not.toContain('!important');
@@ -3254,7 +3132,7 @@ describe('stylesheet hygiene (AC-33, AC-34)', () => {
   it('adds no screen shake or randomness', () => {
     expect(cssSource).not.toMatch(/@keyframes\s+[a-z-]*shake/i);
     expect(cssSource).not.toMatch(/random/i);
-    for (const selector of ['main', '.upgrades-panel', '.customization-panel']) {
+    for (const selector of ['main', '.customization-panel']) {
       expect(ruleBody(selector)).not.toMatch(/(?:transform|translate|rotate|scale)\s*:/);
     }
   });

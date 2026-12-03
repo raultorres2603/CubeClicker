@@ -25,7 +25,7 @@ export const ACCENT = '#7cf6ff';
 export const PAGE_BACKGROUND = '#000000';
 
 /**
- * The nine reference HUD tokens (AC-3) — mirrored 1:1 by the `:root` custom
+ * The eight reference HUD tokens (AC-3) — mirrored 1:1 by the `:root` custom
  * properties in the gameplay stylesheet; `theme.test.ts` pins the literals and the
  * contrast they must keep on both black and white worst-case backdrops (AC-19).
  */
@@ -53,9 +53,6 @@ export const USERS_BADGE_BOTTOM = '#a51f1f';
 
 /** Coin value accent colour. */
 export const COIN_GOLD = '#ffcc66';
-
-/** Upgrade buy-button surface colour (white text must keep >= 3.0:1). */
-export const UPGRADE_GREEN = '#16a34a';
 
 /**
  * Neon Forge mirrors (game-feel-overhaul T6; spec AC-17, AC-31).

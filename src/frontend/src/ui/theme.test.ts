@@ -25,7 +25,6 @@ import {
   PANEL_BORDER,
   PANEL_GLOW,
   PANEL_RADIUS,
-  UPGRADE_GREEN,
   USERS_BADGE_BOTTOM,
   USERS_BADGE_TOP,
 } from './theme';
@@ -115,7 +114,7 @@ describe('HUD theme', () => {
     expect(PAGE_BACKGROUND).toBe('#000000');
   });
 
-  it('pins the nine reference HUD tokens (AC-3)', () => {
+  it('pins the eight reference HUD tokens (AC-3)', () => {
     expect(PANEL_BACKGROUND_TOP).toBe('rgba(5, 11, 24, 0.86)');
     expect(PANEL_BACKGROUND_BOTTOM).toBe('rgba(10, 22, 44, 0.8)');
     expect(PANEL_BORDER).toBe('rgba(124, 246, 255, 0.62)');
@@ -124,7 +123,6 @@ describe('HUD theme', () => {
     expect(USERS_BADGE_TOP).toBe('#d63a2f');
     expect(USERS_BADGE_BOTTOM).toBe('#a51f1f');
     expect(COIN_GOLD).toBe('#ffcc66');
-    expect(UPGRADE_GREEN).toBe('#16a34a');
   });
 
   it('pins the Neon Forge exports and keeps GF_TEXT identical to HUD_TEXT (AC-17)', () => {
@@ -322,12 +320,6 @@ describe('Neon Forge contrast (AC-31)', () => {
       expect(rounded(ratio)).toBe(expected);
       expect(ratio).toBeGreaterThanOrEqual(4.5);
     }
-  });
-
-  it('keeps the green buy-button surface at >= 3.0 non-text contrast against #ffffff (AC-19)', () => {
-    const ratio = contrastRatio(hexToRgb(UPGRADE_GREEN), hexToRgb(WHITE_BACKDROP));
-    expect(rounded(ratio)).toBe(3.3);
-    expect(ratio).toBeGreaterThanOrEqual(3.0);
   });
 
   it('keeps HUD text at WCAG AA contrast over the composited HUD panel', () => {
