@@ -8,7 +8,7 @@ depends_on: —
 files_owned: `src/backend/src/game/economy.ts`, `src/backend/src/game/economy.test.ts`, `src/backend/src/game/protocol.ts`, `src/backend/src/game/protocol.test.ts`, `src/backend/src/game/hub.ts`, `src/backend/src/game/hub.test.ts`, `src/backend/src/app.test.ts`, `src/backend/src/observability/metrics.ts`, `src/backend/src/observability/metrics.test.ts`
 verify: `npm run lint`, `npm run typecheck`, `npm run coverage -w @cubeclicker/backend`
 acceptance: AC-3 (backend), AC-4, AC-5 (backend), AC-6 (backend), AC-7 (backend), AC-8, AC-11, AC-12 (welcome half), AC-15
-status: [ ]
+status: [x]
 
 Notes: Leave `game/upgrades.ts` and its suite in place until T2, so the repository's type import
 still compiles; T2 deletes both after its last consumer is gone. Change `idleCoins(elapsedMs)` to the base formula
@@ -37,7 +37,7 @@ depends_on: T1
 files_owned: `src/backend/src/game/upgrades.ts`, `src/backend/src/game/upgrades.test.ts`, `src/backend/src/auth/economy-repository.ts`, `src/backend/src/auth/economy-repository.test.ts`, `src/backend/src/db/migration-007.test.ts`
 verify: `npm run lint`, `npm run typecheck`, `npm run coverage -w @cubeclicker/backend`
 acceptance: AC-1 (backend catalog), AC-10
-status: [ ]
+status: [x]
 
 Notes: Delete `game/upgrades.ts` and its suite now that T1 removed the hub and economy consumers
 and this task removes the repository import. Remove `UpgradeId`/`UpgradeState` imports, `findUpgradesByUserId`, `findUpgradesSnapshot`,
@@ -52,10 +52,10 @@ Do not touch `schema.sql`, `schema-contract.ts`, or migrations.
 
 ## T3 — Drop the persisted upgrade column `[seq]`
 depends_on: T2
-files_owned: `src/backend/src/db/migrations/008_drop_upgrades.sql`, `src/backend/src/db/migration-008.test.ts`, `src/backend/src/db/schema.sql`, `src/backend/src/db/schema-contract.ts`, `src/backend/src/db/schema-contract.test.ts`, `src/backend/src/db/schema-bootstrap-postgres.test.ts`, `src/backend/src/db/migrate-runner.test.ts`, `src/backend/src/db/migrate-cli.test.ts`
+files_owned: `src/backend/src/db/migrations/008_drop_upgrades.sql`, `src/backend/src/db/migration-008.test.ts`, `src/backend/src/db/schema.sql`, `src/backend/src/db/schema-contract.ts`, `src/backend/src/db/schema-contract.test.ts`, `src/backend/src/db/schema-contract-postgres.test.ts`, `src/backend/src/db/schema-bootstrap-postgres.test.ts`, `src/backend/src/db/migrate-runner.test.ts`, `src/backend/src/db/migrate-cli.test.ts`
 verify: `npm run lint`, `npm run typecheck`, `npm run coverage -w @cubeclicker/backend`, `npm run build -w @cubeclicker/backend`
 acceptance: AC-9, AC-17 (migration half)
-status: [ ]
+status: [x]
 
 Notes: Confirm Q-1 (destructive drop) with the orchestrator before writing the migration; if the
 owner chooses retention/refund, stop and request a spec revision instead of coding. Q-5 is a
@@ -73,14 +73,16 @@ drop with coins/clicks/stats/revision/lootboxes/keys/parts/appearance/last_seen_
 map; apply `008`; assert column absent and every other value unchanged; re-run the body; assert a
 fresh full migration ends absent). Add `008_drop_upgrades.sql` to the committed migration lists in
 `migrate-runner.test.ts` and `migrate-cli.test.ts`. Leave `migration-006.test.ts` and
-`migration-007.test.ts` untouched (T2 already isolated 007).
+`migration-007.test.ts` untouched (T2 already isolated 007). Orchestrator-approved adjacent edit:
+`schema-contract-postgres.test.ts`'s pinned token count 37→36 travels with the drop and is included in
+T3's `files_owned`.
 
 ## T4 — Remove frontend upgrade state and UI `[P]`
 depends_on: —
 files_owned: `src/frontend/src/App.tsx`, `src/frontend/src/App.test.tsx`, `src/frontend/src/game/upgrades.ts`, `src/frontend/src/game/upgrades.test.ts`, `src/frontend/src/game/types.ts`, `src/frontend/src/game/engine.ts`, `src/frontend/src/game/engine.test.ts`, `src/frontend/src/game/session.ts`, `src/frontend/src/game/session.test.ts`, `src/frontend/src/game/motion.ts`, `src/frontend/src/game/motion.test.ts`, `src/frontend/src/multiplayer/protocol.ts`, `src/frontend/src/multiplayer/protocol.test.ts`, `src/frontend/src/ui/UpgradesPanel.tsx`, `src/frontend/src/ui/UpgradesPanel.test.tsx`, `src/frontend/src/ui/icons.tsx`, `src/frontend/src/ui/icons.test.tsx`, `src/frontend/src/render/scene.ts`
 verify: `npm run lint`, `npm run typecheck`, `npm run coverage -w @cubeclicker/frontend`, `npm run build -w @cubeclicker/frontend`
 acceptance: AC-1 (frontend catalog), AC-2 (UI half), AC-3 (frontend), AC-5 (frontend), AC-6 (frontend), AC-7 (frontend), AC-12 (snapshot half)
-status: [ ]
+status: [x]
 
 Notes: Delete `game/upgrades.ts`/test and `ui/UpgradesPanel.tsx`/test; remove `UpgradeState`,
 `adoptUpgrades`, the engine's `upgrades` state/snapshot field, multiplier uses, and the session's
@@ -97,14 +99,17 @@ Upgrades heading/panel/buy button, no upgrade icon strings), the pulse test, and
 fake's `purchaseUpgrade`. Remove the four upgrade icons from `icons.tsx` and update the enumeration.
 Update the `COSMIC_ANCHOR_OFFSET_Y` comment in `render/scene.ts` to stop citing the removed
 bottom-right upgrades panel (the offset itself is unchanged). Do not edit CSS in this task (T5 owns
-it); the stale selectors are inert after the component is gone.
+it); the stale selectors are inert after the component is gone. Authorized cross-task unblock: also
+remove the single line `['--motion-upgrade-pulse-ms', 'upgradePulseMs'],` from
+`src/frontend/src/ui/game-view.css.test.ts` so the frontend typecheck/coverage can pass; T5 owns
+every remaining edit to that file and the CSS files.
 
 ## T5 — Remove frontend upgrade CSS and update guards `[P]`
 depends_on: T4
 files_owned: `src/frontend/src/ui/app.css`, `src/frontend/src/ui/app.css.test.ts`, `src/frontend/src/ui/game-view.css`, `src/frontend/src/ui/game-view.css.test.ts`, `src/frontend/src/ui/theme.ts`, `src/frontend/src/ui/theme.test.ts`
 verify: `npm run lint`, `npm run typecheck`, `npm run coverage -w @cubeclicker/frontend`, `npm run build -w @cubeclicker/frontend`
 acceptance: AC-1 (theme token), AC-2 (CSS half), AC-14
-status: [ ]
+status: [x]
 
 Notes: Remove every upgrade selector, variable, grouped-selector member, placement, glyph,
 scrollbar entry, focus-ring member, and reduced-motion entry; update file/section comments that
@@ -129,7 +134,7 @@ depends_on: T1, T3, T4, T5
 files_owned: `tests/e2e/smoke.mjs`, `tests/bench/realtime-broadcast.mjs`
 verify: `npm run coverage`, `npm run smoke`
 acceptance: AC-4 (smoke), AC-11 (smoke), AC-17 (smoke half)
-status: [ ]
+status: [x]
 
 Notes: Add one smoke check after join: a joined smoke client sends
 `{"type":"purchaseUpgrade","upgradeId":"mini_cube_value"}` and receives exactly
@@ -145,7 +150,7 @@ depends_on: T1, T2, T3, T4, T5, T6
 files_owned: `docs/product/glossary.md`, `docs/product/vision.md`, `docs/architecture/realtime.md`, `docs/architecture/observability.md`, `docs/architecture/frontend-rendering.md`, `docs/architecture/deployment.md`, `docs/architecture/vercel-render-neon.md`
 verify: `npm run lint`, `npm run test -w @cubeclicker/frontend`, `! rg -ni "upgrad" docs/product/glossary.md docs/product/vision.md docs/architecture/frontend-rendering.md docs/architecture/realtime.md` (zero), `! rg -ni "purchaseUpgrade|upgradesUpdate|upgrade levels|upgrade multiplier|upgrade-scaled|rank upgrades|upgrades panel|--upgrade|cubeclicker_upgrade|UPGRADE_GREEN|upgrade_revision" README.md docs/product docs/architecture` (zero), `rg -n "add-only except" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `rg -n "owner-approved destructive" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `! rg -n "forward-only and add-only" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (zero), `rg -n "pre-migration Neon PITR" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `rg -n "stop/suspend the Render backend before the CI migration" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `rg -n "no old backend serves against the dropped column" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `rg -n "resume traffic and run the deployed smoke" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `rg -n "migrated with the seven numbered migrations" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both historical), `rg -n "current migration set is eight" docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (both), `rg -n "apply the eight numbered migrations|eight names" docs/architecture/vercel-render-neon.md` (future step), `! rg -n "apply the seven numbered migrations|schema_migrations.*seven names" docs/architecture/vercel-render-neon.md` (zero), `git diff --stat -- docs/architecture/deployment.md docs/architecture/vercel-render-neon.md` (reviewed line by line), `git diff --name-only -- docs/features/spending-upgrades docs/features/upgrades-panel-bottom-right docs/features/upgrades-buy-icon` (empty)
 acceptance: AC-16
-status: [ ]
+status: [x]
 
 Notes: Remove `upgrade`/`upgrades` glossary entries and correct the `points` definition/example
 (the `coins` entry already describes the base award) and the appearance privacy sentence; update

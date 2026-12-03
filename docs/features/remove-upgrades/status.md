@@ -12,13 +12,13 @@ updated: 2026-12-03
 Remove the Upgrades feature from CubeClicker per the user request: "Let's remove Upgrades feature, I don't like it. Create a branch to handle this removal, please."
 
 ## Task board
-- [ ] T1 — Remove backend runtime upgrade behavior `[P]`
-- [ ] T2 — Remove backend upgrade persistence API `[P]`
-- [ ] T3 — Drop the persisted upgrade column `[seq]`
-- [ ] T4 — Remove frontend upgrade state and UI `[P]`
-- [ ] T5 — Remove frontend upgrade CSS and update guards `[P]`
-- [ ] T6 — Prove stale-frame and cross-service behavior `[seq]`
-- [ ] T7 — Documentation pass `[seq]`
+- [x] T1 — Remove backend runtime upgrade behavior `[P]`
+- [x] T2 — Remove backend upgrade persistence API `[P]`
+- [x] T3 — Drop the persisted upgrade column `[seq]`
+- [x] T4 — Remove frontend upgrade state and UI `[P]`
+- [x] T5 — Remove frontend upgrade CSS and update guards `[P]`
+- [x] T6 — Prove stale-frame and cross-service behavior `[seq]`
+- [x] T7 — Documentation pass `[seq]`
 - [ ] T8 — Verify & integrate `[seq]`
 
 ## Loop log
@@ -33,6 +33,15 @@ Remove the Upgrades feature from CubeClicker per the user request: "Let's remove
 - 2026-12-03 — escalated → spec_review — user authorized patch + confirmation; scoped the T7/T8 migration-count regex to `schema_migrations.*seven names` and documented it — `tasks.md`.
 - 2026-12-03 — spec_review → awaiting_approval — spec r4 approved with 0 blocking findings — `docs/features/remove-upgrades/reviews/spec-r4.md`.
 - 2026-12-03 — awaiting_approval → building — user approved spec; Q-1 confirmed drop/no-refund; Q-5 confirmed PITR + maintenance/stop — `reviews/spec-r4.md`.
+- 2026-12-03 — building — T1 completed and committed (`ee2a777`); backend coverage 97.44% statements / 92.54% branches / 100% functions / 97.44% lines — `build-log-T1.md`.
+- 2026-12-03 — building — T4 implementation complete; blocked on the T5-owned `upgradePulseMs` motion mapping; orchestrator authorized the one-line cross-task unblock in `tasks.md` T4 notes.
+- 2026-12-03 — building — T4 completed and committed (`818e1dd`); frontend coverage 97.26% statements / 96.81% branches / 98.57% functions / 97.26% lines — `build-log-T4.md`.
+- 2026-12-03 — building — T2 completed and committed (`539bd79`); backend coverage 97.45% statements / 92.54% branches / 100% functions / 97.45% lines — `build-log-T2.md`.
+- 2026-12-03 — building — T5 hit its step limit near completion; resumed with two remaining selector assertions, verification, build log, and commit.
+- 2026-12-03 — building — T5 completed and committed (`16bcc45`); frontend coverage 97.26% / 96.81% / 98.57% / 97.26%; manual 1280×720/768×1024/375×667 hangar checks passed in Chrome — `build-log-T5.md`.
+- 2026-12-03 — building — T3 completed and committed (`a5c312d`); backend coverage 97.45% / 92.54% / 100% / 97.45%; approved adjacent `schema-contract-postgres.test.ts` count 37→36 — `build-log-T3.md`.
+- 2026-12-03 — building — T6 completed and committed (`f0d8072`); full coverage green; containerized smoke 30/30 including stale purchaseUpgrade rejection; bare wrapper blocked by host `oom_score_adj`, accepted `--no-deps` recipe used — `build-log-T6.md`.
+- 2026-12-03 — building — T7 completed and committed (`06a9354`); live docs, deployment policy/cutover wording, and feature-index proposal updated — `build-log-T7.md`.
 
 ## Blockers / open questions
 - none — Q-1 (drop column, no refund) and Q-5 (PITR + maintenance/stop) confirmed by the user.
