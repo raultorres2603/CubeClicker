@@ -14,6 +14,9 @@
 //      parseable `serverTime` within 5s (the first frame on every connection)
 //   4. two clients `join` → both `welcome`s report the same server id and `maxUsers 2`, the
 //      roster grows from 1 (A's welcome) to 2 (B's welcome), and A also receives `memberJoined`
+//   4a. stale client frame: joined A's removed `purchaseUpgrade` frame is answered with exactly
+//      `{"type":"error","code":"bad_message"}` and neither A nor B receives any `upgradesUpdate`
+//      frame within the 200 ms negative window (remove-upgrades AC-4/AC-11)
 //   4b. activity snapshot: A's `welcome.activity` is `[]` and B's `welcome.activity` carries
 //      exactly A's accepted `memberJoined` event (serverId, playerId, name, positive id, finite at)
 //   4c. appearance projection (remote-spaceship-customization AC-35): guest B's valid 11-slot
@@ -107,6 +110,11 @@ const FULL_APPEARANCE = {
 };
 /** Settle after a rejected setAppearance before pinning that nothing was broadcast (AC-35). */
 const APPEARANCE_SETTLE_MS = 250;
+/**
+ * Stale-frame negative window (remove-upgrades AC-4/AC-11): after a removed `purchaseUpgrade`
+ * frame, neither client may receive an `upgradesUpdate` for this long.
+ */
+const UPGRADE_NEGATIVE_WINDOW_MS = 200;
 /**
  * End-of-run drain: the smoke backend's pinned grace window is 1000 ms, so waiting past it lets
  * this run's members expire before the script exits. The next run then starts from an empty
@@ -705,6 +713,8 @@ const LEADERBOARD_JOIN_CHECK_LABEL =
   "leaderboard join: A's welcome is a one-entry zero snapshot and B's welcome carries A and B with zero counters and totals";
 const LEADERBOARD_UPDATE_CHECK_LABEL =
   'leaderboard update: the accepted explodes yield a coalesced leaderboardUpdate with A clicks >= 3, B clicks = 0 and totals clicks >= 3';
+const STALE_UPGRADE_CHECK_LABEL =
+  'stale purchaseUpgrade: a joined client receives exactly error bad_message and neither client sees an upgradesUpdate frame within 200ms';
 const METRICS_CHECK_LABEL =
   'metrics: a joined client sees the Prometheus endpoint with connections_open and servers_active >= 1 and live frame/join counters';
 
@@ -1105,6 +1115,57 @@ async function checkMultiplayerFlow() {
       );
     } else {
       record(false, JOIN_CHECK_LABEL, setupProblem);
+    }
+
+    // Stale-client contract (remove-upgrades AC-4/AC-11): the removed `purchaseUpgrade` frame
+    // is an unknown message, so a joined client receives exactly the pinned `bad_message`
+    // error and no upgrade state is written, encoded, or broadcast. Both joined clients are
+    // scanned through the negative window, so a resurrected `upgradesUpdate` cannot hide.
+    if (!setupComplete) {
+      record(false, STALE_UPGRADE_CHECK_LABEL, 'not run — the two-client join failed');
+    } else {
+      const problems = [];
+      const historyStartA = clientA.history.length;
+      const historyStartB = clientB.history.length;
+      try {
+        clientA.send({ type: 'purchaseUpgrade', upgradeId: 'mini_cube_value' });
+        const errorFrame = await waitForMessage(
+          clientA,
+          (message) => message.type === 'error' && message.code === 'bad_message',
+          MULTIPLAYER_TIMEOUT_MS,
+          'error bad_message for the stale purchaseUpgrade frame',
+        );
+        if (JSON.stringify(errorFrame) !== '{"type":"error","code":"bad_message"}') {
+          problems.push(
+            `A expected exactly {"type":"error","code":"bad_message"}, got ${JSON.stringify(errorFrame)}`,
+          );
+        }
+      } catch (error) {
+        problems.push(problemText(error));
+      }
+
+      // The removed upgrade broadcast must never appear after the stale frame, on either client.
+      await delay(UPGRADE_NEGATIVE_WINDOW_MS);
+      for (const [socketLabel, client, historyStart] of [
+        ['A', clientA, historyStartA],
+        ['B', clientB, historyStartB],
+      ]) {
+        const upgradeFrames = client.history
+          .slice(historyStart)
+          .filter((message) => message?.type === 'upgradesUpdate');
+        if (upgradeFrames.length !== 0) {
+          problems.push(
+            `${socketLabel}: expected zero upgradesUpdate frames, got ${JSON.stringify(upgradeFrames)}`,
+          );
+        }
+      }
+      record(
+        problems.length === 0,
+        STALE_UPGRADE_CHECK_LABEL,
+        problems.length === 0
+          ? `A received exactly error bad_message; 0 upgradesUpdate frames on A and B in ${UPGRADE_NEGATIVE_WINDOW_MS}ms`
+          : problems.join('; '),
+      );
     }
 
     // Activity snapshot: A's fresh server starts with an empty ring; B's welcome is built

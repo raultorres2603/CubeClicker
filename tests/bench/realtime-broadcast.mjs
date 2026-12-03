@@ -50,7 +50,6 @@ const SERVER_MESSAGE_TYPES = new Set([
   'levelAdvanced',
   'stateSync',
   'economyUpdate',
-  'upgradesUpdate',
   'customizationUpdate',
   'lootboxOpened',
   'error',
