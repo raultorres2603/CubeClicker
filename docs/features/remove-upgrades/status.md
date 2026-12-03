@@ -1,8 +1,8 @@
 ---
 feature: remove-upgrades
-state: building
+state: accepted
 spec_review_round: 4
-build_round: 0
+build_round: 1
 created: 2026-12-02
 updated: 2026-12-03
 ---
@@ -19,7 +19,7 @@ Remove the Upgrades feature from CubeClicker per the user request: "Let's remove
 - [x] T5 — Remove frontend upgrade CSS and update guards `[P]`
 - [x] T6 — Prove stale-frame and cross-service behavior `[seq]`
 - [x] T7 — Documentation pass `[seq]`
-- [ ] T8 — Verify & integrate `[seq]`
+- [x] T8 — Verify & integrate `[seq]`
 
 ## Loop log
 - 2026-12-02 — created → PLANNING — request: "Let's remove Upgrades feature, I don't like it." — branch `feat/remove-upgrades` created from `main@5385620`.
@@ -42,6 +42,9 @@ Remove the Upgrades feature from CubeClicker per the user request: "Let's remove
 - 2026-12-03 — building — T3 completed and committed (`a5c312d`); backend coverage 97.45% / 92.54% / 100% / 97.45%; approved adjacent `schema-contract-postgres.test.ts` count 37→36 — `build-log-T3.md`.
 - 2026-12-03 — building — T6 completed and committed (`f0d8072`); full coverage green; containerized smoke 30/30 including stale purchaseUpgrade rejection; bare wrapper blocked by host `oom_score_adj`, accepted `--no-deps` recipe used — `build-log-T6.md`.
 - 2026-12-03 — building — T7 completed and committed (`06a9354`); live docs, deployment policy/cutover wording, and feature-index proposal updated — `build-log-T7.md`.
+- 2026-12-03 — building — T8 completed and committed (`8454028`); full gate green, coverage backend 97.45/92.53/100/97.45 and frontend 97.26/96.81/98.57/97.26; smoke 30/30 via accepted `--no-deps` recipe; README reconciliation applied by orchestrator — `build-log-T8.md`.
+- 2026-12-03 — building → code_review — all 8 tasks complete with verify evidence; code review round 1 started — `build-log-T1.md` … `build-log-T8.md`.
+- 2026-12-03 — code_review → accepted — reviewer verdict approved with 0 blocking findings (5 INFO backlog) — `reviews/code-r1.md`.
 
 ## Blockers / open questions
 - none — Q-1 (drop column, no refund) and Q-5 (PITR + maintenance/stop) confirmed by the user.

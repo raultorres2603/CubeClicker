@@ -31,7 +31,7 @@ Feature work runs through the agent workflow (see `AGENTS.md`). Every feature li
 | futuristic-hud-blue | Futuristic HUD Blue (blue technologic HUD styling) | accepted | 2026-10-28 |
 | metallic-hud-frames | Metallic HUD Frames (beveled metal frames, cyan glow) | accepted | 2026-10-28 |
 | metallic-hud-frames-polish | Metallic HUD Frames Polish (trailing newline, mask guard) | accepted | 2026-10-28 |
-| spending-upgrades | Spending & Upgrades (spend coins on upgrades to earn faster) | accepted | 2026-10-30 |
+| spending-upgrades | Spending & Upgrades (spend coins on upgrades to earn faster) — removed by `remove-upgrades` | superseded | 2026-12-03 |
 | idle-accrual | Idle Accrual (coins accrue while away for accounts) | accepted | 2026-10-30 |
 | aws-deploy-pipeline | AWS Deploy Pipeline (Terraform infrastructure + GitHub Actions CI/CD + framework proof-of-working) | accepted | 2026-10-31 |
 | manual-deploy-trigger | Manual Deploy Trigger (manual `workflow_dispatch` deploy; automatic deploy deferred while only `production` exists) | accepted | 2026-11-01 |
@@ -41,8 +41,8 @@ Feature work runs through the agent workflow (see `AGENTS.md`). Every feature li
 | spaceship-customization | Spaceship Customization (lootboxes from cubes, keys, appearance editor menu, live preview) | accepted | 2026-11-06 |
 | spaceship-customization-minor-fixes | Spaceship Customization Minor Fixes (protocol customization type, defensive copy) | accepted | 2026-11-06 |
 | spaceship-customization-layout-fix | Spaceship Customization Layout Fix (move customization menu to bottom-left) | accepted | 2026-11-06 |
-| upgrades-panel-bottom-right | Upgrades Panel Bottom Right (position upgrades panel bottom-right) | accepted | 2026-11-06 |
-| upgrades-buy-icon | Upgrades Buy Icon (replace Buy text with icon) | accepted | 2026-11-06 |
+| upgrades-panel-bottom-right | Upgrades Panel Bottom Right (position upgrades panel bottom-right) — removed by `remove-upgrades` | superseded | 2026-12-03 |
+| upgrades-buy-icon | Upgrades Buy Icon (replace Buy text with icon) — removed by `remove-upgrades` | superseded | 2026-12-03 |
 | realistic-lighting-materials | Realistic Lighting & Materials (ACES tone mapping, soft PCF shadows, PBR materials with clearcoat, SSAO + bloom post-processing) | accepted | 2026-11-06 |
 | reference-image-game-view | Reference-Image Game View (procedural nebula/comet/ship, emerald beveled cube, rounded cyan HUD) | accepted | 2026-11-07 |
 | detailed-hero-spaceship | Detailed Hero Spaceship (layered blue/orange procedural hero craft) | accepted | 2026-11-08 |
@@ -72,5 +72,6 @@ Feature work runs through the agent workflow (see `AGENTS.md`). Every feature li
 | production-build-selection | Production Build Selection (optional `build_sha`: empty = latest successful `main` build, set = exact SHA) | accepted | 2026-11-27 |
 | donation-button | Donation Button (optional external contributions; no ads, no pay features) | accepted | 2026-11-30 |
 | donation-button-bottom-center-restyle | Donation Button Reposition & Restyle (bottom-centre support button) | accepted | 2026-12-01 |
+| remove-upgrades | Remove Upgrades Feature (delete upgrade catalog, purchase path, persisted column, panel/CSS and metrics; live docs at the eight-migration state) | accepted | 2026-12-03 |
 
-States: `planning` · `spec_review` · `awaiting_approval` · `building` · `code_review` · `accepted` · `blocked` · `escalated`
+States: `planning` · `spec_review` · `awaiting_approval` · `building` · `code_review` · `accepted` · `superseded` · `blocked` · `escalated`
