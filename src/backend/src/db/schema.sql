@@ -46,7 +46,6 @@ CREATE TABLE IF NOT EXISTS user_economy (
   faces_destroyed BIGINT NOT NULL DEFAULT 0,
   cubes_destroyed BIGINT NOT NULL DEFAULT 0,
   economy_revision BIGINT NOT NULL DEFAULT 0,
-  upgrades JSONB NOT NULL DEFAULT '{}'::jsonb,
   lootboxes INT NOT NULL DEFAULT 0,
   keys INT NOT NULL DEFAULT 0,
   parts JSONB NOT NULL DEFAULT '{}'::jsonb,
